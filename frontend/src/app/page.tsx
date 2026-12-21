@@ -473,7 +473,6 @@ export default function KrikbuzzMatchCentre() {
       <AuthModal
         open={authOpen}
         user={user}
-        isMockMode={isMockMode}
         onClose={() => setAuthOpen(false)}
         onSuccess={handleAuthSuccess}
         onLogout={handleLogout}

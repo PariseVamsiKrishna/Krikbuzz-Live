@@ -3,13 +3,12 @@
 import { FormEvent, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { LogOut, X } from "lucide-react";
-import { api, ApiClientError } from "@/lib/api";
+import { api, ApiClientError, API_BASE, FORCE_MOCK_MODE } from "@/lib/api";
 import { AuthResponse, User } from "@/types/krikbuzz";
 
 interface AuthModalProps {
   open: boolean;
   user: User | null;
-  isMockMode: boolean;
   onClose: () => void;
   onSuccess: (auth: AuthResponse) => void;
   onLogout: () => void;
@@ -18,7 +17,6 @@ interface AuthModalProps {
 export function AuthModal({
   open,
   user,
-  isMockMode,
   onClose,
   onSuccess,
   onLogout,
@@ -44,7 +42,10 @@ export function AuthModal({
     setError(null);
     setLoading(true);
     try {
-      if (isMockMode) {
+      // Only mock auth when explicitly forced or no backend URL is set;
+      // otherwise always persist real users to Render + Supabase even if WS/M2+ falls back.
+      const useMockAuth = FORCE_MOCK_MODE || !API_BASE;
+      if (useMockAuth) {
         const displayName =
           mode === "signup" && name.trim()
             ? name.trim()
@@ -141,7 +142,7 @@ export function AuthModal({
               </div>
             ) : (
               <>
-                {isMockMode && (
+                {FORCE_MOCK_MODE && (
                   <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
                     Mock Live Mode active — enter any email (use &quot;admin&quot; for Admin CTA).
                   </p>
