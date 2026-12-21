@@ -1,0 +1,138 @@
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: "fan" | "admin";
+}
+
+export interface AuthResponse {
+  token: string;
+  user: User;
+}
+
+export interface BatterStat {
+  name: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+  out: boolean;
+  wicketType: string | null;
+}
+
+export interface BowlerStat {
+  name: string;
+  legalBalls: number;
+  overs: string;
+  runs: number;
+  wickets: number;
+  economy: number;
+}
+
+export interface Scorecard {
+  innings: number;
+  battingTeam?: string;
+  bowlingTeam?: string;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: number;
+  target?: number | null;
+  currentOver?: number;
+  batters?: BatterStat[];
+  bowlers?: BowlerStat[];
+}
+
+export interface BallScorecardSnapshot {
+  runs: number;
+  wickets: number;
+  overs: string;
+  runRate: number;
+}
+
+export interface Ball {
+  seq: number;
+  matchId: string;
+  innings: number;
+  over: number;
+  ballInOver: number;
+  isLegal: boolean;
+  runsBatter: number;
+  runsExtras: number;
+  totalRuns: number;
+  extraType: string;
+  isWicket: boolean;
+  wicketType: string | null;
+  batterName: string;
+  bowlerName: string;
+  aiCommentary: string | null;
+  scorecard: BallScorecardSnapshot;
+  createdAt: string;
+}
+
+export interface InningsSummary {
+  innings: number;
+  highlights: string[];
+  createdAt?: string;
+}
+
+export interface MatchData {
+  id: string;
+  teamA: string;
+  teamB: string;
+  status: string;
+  currentInnings: number;
+  currentOver: number;
+  lastSeq: number;
+  scorecard: Scorecard;
+  inningsSummaries: InningsSummary[];
+}
+
+export interface Prediction {
+  id: number;
+  matchId: string;
+  innings: number;
+  over: number;
+  bucket: "0-5" | "6-10" | "11+";
+  pointsAwarded: number;
+  scored: boolean;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+  correctPredictions: number;
+  totalPredictions: number;
+}
+
+export interface ChatMessage {
+  id: number;
+  matchId: string;
+  userId: string;
+  userName: string;
+  text: string;
+  createdAt: string;
+}
+
+export type ConnectionState = "live" | "mock" | "reconnecting" | "offline";
+
+export type NavView =
+  | "overview"
+  | "feed"
+  | "predict"
+  | "chat"
+  | "ask"
+  | "leaderboard";
+
+export type FeedFilter = "all" | "highlights" | "summary";
+
+export interface OverStat {
+  over: number;
+  runs: number;
+  wickets: number;
+  balls: number;
+}

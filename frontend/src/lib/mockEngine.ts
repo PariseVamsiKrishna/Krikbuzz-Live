@@ -1,0 +1,567 @@
+import {
+  Ball,
+  BatterStat,
+  BowlerStat,
+  ChatMessage,
+  InningsSummary,
+  LeaderboardEntry,
+  MatchData,
+  Prediction,
+  Scorecard,
+} from "@/types/krikbuzz";
+
+export const OVERS_PER_INNINGS = 5;
+export const TOTAL_LEGAL_BALLS = OVERS_PER_INNINGS * 6;
+
+const TEAM_A_BATTERS = [
+  "R. Sharma",
+  "V. Kohli",
+  "S. Yadav",
+  "H. Pandya",
+  "R. Jadeja",
+  "K. Rahul",
+  "R. Pant",
+  "S. Gill",
+];
+const TEAM_B_BATTERS = [
+  "T. Head",
+  "M. Marsh",
+  "S. Smith",
+  "G. Maxwell",
+  "M. Stoinis",
+  "T. David",
+  "P. Cummins",
+];
+const TEAM_A_BOWLERS = ["J. Bumrah", "M. Shami", "M. Siraj", "H. Pandya", "R. Jadeja"];
+const TEAM_B_BOWLERS = ["M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "G. Maxwell"];
+
+const PROFANITY_RE =
+  /\b(fuck|shit|bitch|asshole|bastard|slur|idiot|moron|stfu|spam|scam)\b/i;
+
+const OUT_OF_SCOPE_RE =
+  /\b(weather|rain|temperature|forecast|humidity|wind|pitch report|age|birthday|salary|career|who will win|odds|tomorrow|stadium capacity)\b/i;
+
+export const MOCK_REFUSAL =
+  "I can only answer based on the recorded match data, and that information isn't available.";
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+export function formatOvers(legalBalls: number): string {
+  return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
+}
+
+export function bucketIndex(bucket: "0-5" | "6-10" | "11+"): number {
+  if (bucket === "0-5") return 0;
+  if (bucket === "6-10") return 1;
+  return 2;
+}
+
+export function runsToBucketIndex(runs: number): number {
+  if (runs <= 5) return 0;
+  if (runs <= 10) return 1;
+  return 2;
+}
+
+export function scoreBucket(bucket: "0-5" | "6-10" | "11+", actualRuns: number): number {
+  const diff = Math.abs(bucketIndex(bucket) - runsToBucketIndex(actualRuns));
+  if (diff === 0) return 10;
+  if (diff === 1) return 3;
+  return 0;
+}
+
+export function commentaryForBall(ball: Omit<Ball, "aiCommentary">): string {
+  if (ball.isWicket) {
+    return `WICKET! ${ball.bowlerName} breaks through — ${ball.batterName} departs (${(
+      ball.wicketType || "OUT"
+    )
+      .replace("_", " ")
+      .toLowerCase()})!`;
+  }
+  if (ball.extraType === "WIDE") {
+    return `Wide outside off from ${ball.bowlerName}; extra run gifted to the batting side.`;
+  }
+  if (ball.extraType === "NO_BALL") {
+    return `No-ball! ${ball.bowlerName} oversteps — ${ball.totalRuns} added and a free hit coming up.`;
+  }
+  if (ball.runsBatter === 6) {
+    return `MASSIVE SIX! ${ball.batterName} sends ${ball.bowlerName} deep over long-on.`;
+  }
+  if (ball.runsBatter === 4) {
+    return `Cracking FOUR! ${ball.batterName} threads the gap past cover off ${ball.bowlerName}.`;
+  }
+  if (ball.runsBatter === 0) {
+    return `Dot ball! Sharp length from ${ball.bowlerName}, ${ball.batterName} watches it closely.`;
+  }
+  return `${ball.batterName} nudges ${ball.bowlerName} for ${ball.runsBatter} ${
+    ball.runsBatter === 1 ? "run" : "runs"
+  }, rotating strike smoothly.`;
+}
+
+function buildScorecard(
+  innings: number,
+  balls: Ball[],
+  currentOver: number,
+  target: number | null
+): Scorecard {
+  const battingTeam = innings === 1 ? "IND" : "AUS";
+  const bowlingTeam = innings === 1 ? "AUS" : "IND";
+  let runs = 0;
+  let wickets = 0;
+  let legalBalls = 0;
+  const batters = new Map<string, BatterStat>();
+  const bowlers = new Map<string, BowlerStat>();
+
+  for (const b of balls) {
+    runs += b.totalRuns;
+    if (b.isLegal) legalBalls += 1;
+    if (b.isWicket) wickets += 1;
+
+    const bat = batters.get(b.batterName) || {
+      name: b.batterName,
+      runs: 0,
+      balls: 0,
+      fours: 0,
+      sixes: 0,
+      strikeRate: 0,
+      out: false,
+      wicketType: null,
+    };
+    if (b.extraType !== "WIDE") bat.balls += 1;
+    bat.runs += b.runsBatter;
+    if (b.runsBatter === 4) bat.fours += 1;
+    if (b.runsBatter === 6) bat.sixes += 1;
+    if (b.isWicket) {
+      bat.out = true;
+      bat.wicketType = b.wicketType;
+    }
+    bat.strikeRate = bat.balls > 0 ? round2((bat.runs * 100) / bat.balls) : 0;
+    batters.set(b.batterName, bat);
+
+    const bowl = bowlers.get(b.bowlerName) || {
+      name: b.bowlerName,
+      legalBalls: 0,
+      overs: "0.0",
+      runs: 0,
+      wickets: 0,
+      economy: 0,
+    };
+    if (b.isLegal) bowl.legalBalls += 1;
+    bowl.runs += b.totalRuns;
+    if (b.isWicket && b.wicketType !== "RUN_OUT") bowl.wickets += 1;
+    bowl.overs = formatOvers(bowl.legalBalls);
+    bowl.economy = bowl.legalBalls > 0 ? round2((bowl.runs * 6) / bowl.legalBalls) : 0;
+    bowlers.set(b.bowlerName, bowl);
+  }
+
+  return {
+    innings,
+    battingTeam,
+    bowlingTeam,
+    runs,
+    wickets,
+    legalBalls,
+    overs: formatOvers(legalBalls),
+    runRate: legalBalls > 0 ? round2((runs * 6) / legalBalls) : 0,
+    target,
+    currentOver,
+    batters: Array.from(batters.values()),
+    bowlers: Array.from(bowlers.values()),
+  };
+}
+
+export interface MockEngineState {
+  matchId: string;
+  innings: number;
+  seq: number;
+  target: number | null;
+  inningsBalls: Ball[];
+  allBalls: Ball[];
+  summaries: InningsSummary[];
+  chat: ChatMessage[];
+  leaderboard: LeaderboardEntry[];
+  predictions: Prediction[];
+  nextChatId: number;
+  nextPredId: number;
+}
+
+const SCRIPTED_OPENING: Array<{
+  runsBatter: number;
+  runsExtras: number;
+  extraType: string;
+  isWicket: boolean;
+  wicketType: string | null;
+}> = [
+  { runsBatter: 4, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 6, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 2, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  // Over 2
+  { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: true, wicketType: "CAUGHT" },
+  { runsBatter: 4, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 0, runsExtras: 1, extraType: "WIDE", isWicket: false, wicketType: null },
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 2, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  // Over 3
+  { runsBatter: 6, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 4, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 2, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 4, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  // Over 4 (in progress: 3 balls -> 3.3 overs, 70% complete, live Over 4!)
+  { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 6, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null },
+  { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: true, wicketType: "BOWLED" },
+];
+
+export function createInitialMockState(matchId: string): MockEngineState {
+  const state: MockEngineState = {
+    matchId,
+    innings: 1,
+    seq: 0,
+    target: null,
+    inningsBalls: [],
+    allBalls: [],
+    summaries: [],
+    chat: [
+      {
+        id: 1,
+        matchId,
+        userId: "u-rohit",
+        userName: "Aarav M.",
+        text: "What an electric powerplay start by India! 🔥",
+        createdAt: new Date(Date.now() - 180_000).toISOString(),
+      },
+      {
+        id: 2,
+        matchId,
+        userId: "u-starc",
+        userName: "Priya K.",
+        text: "Starc hit back hard in that second over, huge wicket.",
+        createdAt: new Date(Date.now() - 120_000).toISOString(),
+      },
+      {
+        id: 3,
+        matchId,
+        userId: "u-kohli",
+        userName: "Kabir S.",
+        text: "Over 3 went for 17! Anyone else locking 11+ for Over 5?",
+        createdAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+      {
+        id: 4,
+        matchId,
+        userId: "u-dev",
+        userName: "Meera R.",
+        text: "That six off Zampa cleared the roof cleanly!",
+        createdAt: new Date(Date.now() - 25_000).toISOString(),
+      },
+    ],
+    leaderboard: [
+      {
+        rank: 1,
+        userId: "u-aarav",
+        name: "Aarav M.",
+        points: 23,
+        correctPredictions: 2,
+        totalPredictions: 3,
+      },
+      {
+        rank: 2,
+        userId: "u-priya",
+        name: "Priya K.",
+        points: 20,
+        correctPredictions: 2,
+        totalPredictions: 3,
+      },
+      {
+        rank: 3,
+        userId: "u-kabir",
+        name: "Kabir S.",
+        points: 13,
+        correctPredictions: 1,
+        totalPredictions: 3,
+      },
+      {
+        rank: 4,
+        userId: "u-meera",
+        name: "Meera R.",
+        points: 6,
+        correctPredictions: 0,
+        totalPredictions: 2,
+      },
+    ],
+    predictions: [],
+    nextChatId: 5,
+    nextPredId: 1,
+  };
+
+  for (const d of SCRIPTED_OPENING) {
+    stepMockDelivery(state, d, false);
+  }
+  return state;
+}
+
+export function stepMockDelivery(
+  state: MockEngineState,
+  forced?: {
+    runsBatter: number;
+    runsExtras: number;
+    extraType: string;
+    isWicket: boolean;
+    wicketType: string | null;
+  },
+  deferCommentary = true
+): {
+  ball: Ball;
+  scorecard: Scorecard;
+  match: MatchData;
+  completedSummary: InningsSummary | null;
+  leaderboardUpdated: boolean;
+  pendingCommentary: string;
+} {
+  const legalBefore = state.inningsBalls.filter((b) => b.isLegal).length;
+  const wicketsBefore = state.inningsBalls.filter((b) => b.isWicket).length;
+  const over = Math.floor(legalBefore / 6) + 1;
+  const ballInOver = (legalBefore % 6) + 1;
+
+  const batters = state.innings === 1 ? TEAM_A_BATTERS : TEAM_B_BATTERS;
+  const bowlers = state.innings === 1 ? TEAM_B_BOWLERS : TEAM_A_BOWLERS;
+  const batterName = batters[Math.min(wicketsBefore, batters.length - 1)];
+  const bowlerName = bowlers[(over - 1) % bowlers.length];
+
+  let outcome = forced;
+  if (!outcome) {
+    const r = Math.random() * 100;
+    if (r < 18) outcome = { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null };
+    else if (r < 44) outcome = { runsBatter: 1, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null };
+    else if (r < 60) outcome = { runsBatter: 2, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null };
+    else if (r < 76) outcome = { runsBatter: 4, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null };
+    else if (r < 87) outcome = { runsBatter: 6, runsExtras: 0, extraType: "NONE", isWicket: false, wicketType: null };
+    else if (r < 93) outcome = { runsBatter: 0, runsExtras: 0, extraType: "NONE", isWicket: true, wicketType: Math.random() > 0.5 ? "CAUGHT" : "BOWLED" };
+    else if (r < 97) outcome = { runsBatter: 0, runsExtras: 1, extraType: "WIDE", isWicket: false, wicketType: null };
+    else outcome = { runsBatter: 1, runsExtras: 1, extraType: "NO_BALL", isWicket: false, wicketType: null };
+  }
+
+  const isLegal = outcome.extraType !== "WIDE" && outcome.extraType !== "NO_BALL";
+  const seq = state.seq + 1;
+  state.seq = seq;
+
+  const legalAfter = legalBefore + (isLegal ? 1 : 0);
+  const runsBefore = state.inningsBalls.reduce((sum, b) => sum + b.totalRuns, 0);
+  const totalRunsBall = outcome.runsBatter + outcome.runsExtras;
+  const totalRunsAfter = runsBefore + totalRunsBall;
+  const wicketsAfter = wicketsBefore + (outcome.isWicket ? 1 : 0);
+
+  const partialBall: Omit<Ball, "aiCommentary"> = {
+    seq,
+    matchId: state.matchId,
+    innings: state.innings,
+    over,
+    ballInOver,
+    isLegal,
+    runsBatter: outcome.runsBatter,
+    runsExtras: outcome.runsExtras,
+    totalRuns: totalRunsBall,
+    extraType: outcome.extraType,
+    isWicket: outcome.isWicket,
+    wicketType: outcome.wicketType,
+    batterName,
+    bowlerName,
+    scorecard: {
+      runs: totalRunsAfter,
+      wickets: wicketsAfter,
+      overs: formatOvers(legalAfter),
+      runRate: legalAfter > 0 ? round2((totalRunsAfter * 6) / legalAfter) : 0,
+    },
+    createdAt: new Date().toISOString(),
+  };
+
+  const fullCommentary = commentaryForBall(partialBall);
+  const ball: Ball = {
+    ...partialBall,
+    aiCommentary: deferCommentary ? null : fullCommentary,
+  };
+
+  state.inningsBalls.push(ball);
+  state.allBalls.push(ball);
+  if (state.allBalls.length > 150) {
+    state.allBalls.shift();
+  }
+
+  const overCompleted = isLegal && legalAfter > 0 && legalAfter % 6 === 0;
+  let leaderboardUpdated = false;
+  if (overCompleted) {
+    const overRuns = state.inningsBalls
+      .filter((b) => b.over === over)
+      .reduce((acc, b) => acc + b.totalRuns, 0);
+    for (const p of state.predictions) {
+      if (!p.scored && p.innings === state.innings && p.over === over) {
+        p.pointsAwarded = scoreBucket(p.bucket, overRuns);
+        p.scored = true;
+        leaderboardUpdated = true;
+      }
+    }
+    if (leaderboardUpdated) {
+      const userPts = state.predictions
+        .filter((p) => p.scored)
+        .reduce((acc, p) => acc + p.pointsAwarded, 0);
+      const userCorrect = state.predictions.filter((p) => p.scored && p.pointsAwarded === 10).length;
+      const userTotal = state.predictions.filter((p) => p.scored).length;
+      const withoutMe = state.leaderboard.filter((e) => e.userId !== "local-user");
+      withoutMe.push({
+        rank: 0,
+        userId: "local-user",
+        name: "You",
+        points: userPts,
+        correctPredictions: userCorrect,
+        totalPredictions: userTotal,
+      });
+      withoutMe.sort((a, b) => b.points - a.points || b.correctPredictions - a.correctPredictions);
+      state.leaderboard = withoutMe.map((e, idx) => ({ ...e, rank: idx + 1 }));
+    }
+  }
+
+  const inningsCompleted =
+    wicketsAfter >= 10 ||
+    legalAfter >= TOTAL_LEGAL_BALLS ||
+    (state.innings === 2 && state.target !== null && totalRunsAfter >= state.target);
+
+  let completedSummary: InningsSummary | null = null;
+  const scBeforeReset = buildScorecard(
+    state.innings,
+    state.inningsBalls,
+    Math.floor(legalAfter / 6) + 1,
+    state.target
+  );
+
+  if (inningsCompleted) {
+    const topBat = [...(scBeforeReset.batters || [])].sort((a, b) => b.runs - a.runs)[0];
+    const topBowl = [...(scBeforeReset.bowlers || [])].sort(
+      (a, b) => b.wickets - a.wickets || a.economy - b.economy
+    )[0];
+    completedSummary = {
+      innings: state.innings,
+      highlights: [
+        `${scBeforeReset.battingTeam} posted ${scBeforeReset.runs}/${scBeforeReset.wickets} in ${scBeforeReset.overs} overs (RR ${scBeforeReset.runRate}).`,
+        topBat
+          ? `Top scorer: ${topBat.name} with ${topBat.runs} off ${topBat.balls} (${topBat.fours}x4, ${topBat.sixes}x6).`
+          : `Strong boundary intent throughout the innings.`,
+        topBowl
+          ? `Pick of the bowlers: ${topBowl.name} (${topBowl.wickets}/${topBowl.runs}, Econ ${topBowl.economy}).`
+          : `Tight bowling phases kept the run rate in check.`,
+      ],
+      createdAt: new Date().toISOString(),
+    };
+    state.summaries = [
+      ...state.summaries.filter((s) => s.innings !== state.innings),
+      completedSummary,
+    ];
+
+    if (state.innings === 1) {
+      state.target = scBeforeReset.runs + 1;
+      state.innings = 2;
+      state.inningsBalls = [];
+    } else {
+      state.innings = 1;
+      state.target = null;
+      state.inningsBalls = [];
+      state.summaries = [];
+    }
+  }
+
+  const nextOver = inningsCompleted ? 1 : Math.floor(legalAfter / 6) + 1;
+  const emittedScorecard = inningsCompleted
+    ? scBeforeReset
+    : buildScorecard(state.innings, state.inningsBalls, nextOver, state.target);
+
+  const match: MatchData = {
+    id: state.matchId,
+    teamA: "IND",
+    teamB: "AUS",
+    status: "LIVE",
+    currentInnings: state.innings,
+    currentOver: nextOver,
+    lastSeq: state.seq,
+    scorecard: emittedScorecard,
+    inningsSummaries: state.summaries,
+  };
+
+  return {
+    ball,
+    scorecard: emittedScorecard,
+    match,
+    completedSummary,
+    leaderboardUpdated,
+    pendingCommentary: fullCommentary,
+  };
+}
+
+export function buildMatchSnapshot(state: MockEngineState): MatchData {
+  const legalBalls = state.inningsBalls.filter((b) => b.isLegal).length;
+  const currentOver = Math.floor(legalBalls / 6) + 1;
+  return {
+    id: state.matchId,
+    teamA: "IND",
+    teamB: "AUS",
+    status: "LIVE",
+    currentInnings: state.innings,
+    currentOver,
+    lastSeq: state.seq,
+    scorecard: buildScorecard(state.innings, state.inningsBalls, currentOver, state.target),
+    inningsSummaries: state.summaries,
+  };
+}
+
+export function checkMockModeration(text: string): { allowed: boolean; reason: string } {
+  if (PROFANITY_RE.test(text)) {
+    return { allowed: false, reason: "Contains abusive or prohibited language" };
+  }
+  return { allowed: true, reason: "Approved" };
+}
+
+export function answerMockQuestion(state: MockEngineState, question: string): string {
+  const q = question.toLowerCase();
+  if (OUT_OF_SCOPE_RE.test(q)) {
+    return MOCK_REFUSAL;
+  }
+  if (state.inningsBalls.length === 0) {
+    return `Innings ${state.innings} is just starting — no deliveries have been recorded yet.`;
+  }
+  const sc = buildMatchSnapshot(state).scorecard;
+  if (q.includes("top scorer") || q.includes("most runs") || q.includes("best batter")) {
+    const top = [...(sc.batters || [])].sort((a, b) => b.runs - a.runs)[0];
+    return top
+      ? `${top.name} is the top scorer with ${top.runs} runs off ${top.balls} balls (${top.fours}x4, ${top.sixes}x6, SR ${top.strikeRate}).`
+      : MOCK_REFUSAL;
+  }
+  if (q.includes("bowler") || q.includes("wicket")) {
+    const best = [...(sc.bowlers || [])].sort(
+      (a, b) => b.wickets - a.wickets || a.economy - b.economy
+    )[0];
+    return best
+      ? `${best.name} has the best bowling figures: ${best.wickets}/${best.runs} in ${best.overs} overs (Econ ${best.economy}).`
+      : MOCK_REFUSAL;
+  }
+  if (q.includes("six")) {
+    const sixes = state.inningsBalls.filter((b) => b.runsBatter === 6).length;
+    return `There have been ${sixes} six(es) hit in Innings ${state.innings}.`;
+  }
+  if (q.includes("four") || q.includes("boundar")) {
+    const fours = state.inningsBalls.filter((b) => b.runsBatter === 4).length;
+    const sixes = state.inningsBalls.filter((b) => b.runsBatter === 6).length;
+    return `There have been ${fours} four(s) and ${sixes} six(es) in Innings ${state.innings}.`;
+  }
+  if (q.includes("score") || q.includes("run rate") || q.includes("status")) {
+    return `${sc.battingTeam} are ${sc.runs}/${sc.wickets} in ${sc.overs} overs (CRR ${sc.runRate})${
+      sc.target ? `, chasing target ${sc.target}.` : "."
+    }`;
+  }
+  return MOCK_REFUSAL;
+}
