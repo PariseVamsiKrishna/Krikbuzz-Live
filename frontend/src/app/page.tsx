@@ -6,6 +6,7 @@ import { Bell, BellOff, Plus, Search, User as UserIcon, WifiOff, X } from "lucid
 import { AdminStudioView } from "@/components/AdminStudioView";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
+import { AuthScreen } from "@/components/AuthScreen";
 import { ChatView } from "@/components/ChatView";
 import { LiveFeedView } from "@/components/LiveFeedView";
 import { MatchSwitcher } from "@/components/MatchSwitcher";
@@ -28,29 +29,116 @@ const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   admin: { title: "Admin Studio", desc: "Create matches, score live & broadcast commentary" },
 };
 
+function readStoredAuth(): { token: string; user: User } | null {
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      const savedToken = store.getItem("krikbuzz:token");
+      const savedUser = store.getItem("krikbuzz:user");
+      if (!savedToken?.trim() || !savedUser) continue;
+      const parsed = JSON.parse(savedUser) as Partial<User>;
+      if (parsed?.id && parsed?.email && parsed?.name && (parsed.role === "fan" || parsed.role === "admin")) {
+        return { token: savedToken, user: parsed as User };
+      }
+    } catch {
+      // ignore corrupted storage entries
+    }
+  }
+  return null;
+}
+
+function writeStoredAuth(auth: AuthResponse, rememberMe: boolean) {
+  clearStoredAuth();
+  try {
+    const store = rememberMe ? localStorage : sessionStorage;
+    store.setItem("krikbuzz:token", auth.token);
+    store.setItem("krikbuzz:user", JSON.stringify(auth.user));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearStoredAuth() {
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      store.removeItem("krikbuzz:token");
+      store.removeItem("krikbuzz:user");
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
 export default function KrikbuzzMatchCentre() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    const restored = readStoredAuth();
+    if (restored) {
+      setToken(restored.token);
+      setUser(restored.user);
+    }
+    setAuthReady(true);
+  }, []);
+
+  function handleAuthSuccess(auth: AuthResponse, rememberMe = true) {
+    writeStoredAuth(auth, rememberMe);
+    setToken(auth.token);
+    setUser(auth.user);
+  }
+
+  function handleLogout() {
+    clearStoredAuth();
+    setToken(null);
+    setUser(null);
+  }
+
+  if (!authReady) {
+    return <div className="min-h-screen bg-[#09090b]" />;
+  }
+
+  if (!token || !user) {
+    return <AuthScreen onSuccess={handleAuthSuccess} />;
+  }
+
+  return (
+    <AuthenticatedMatchCentre
+      user={user}
+      token={token}
+      onAuthSuccess={handleAuthSuccess}
+      onLogout={handleLogout}
+    />
+  );
+}
+
+interface AuthenticatedMatchCentreProps {
+  user: User;
+  token: string;
+  onAuthSuccess: (auth: AuthResponse, rememberMe?: boolean) => void;
+  onLogout: () => void;
+}
+
+function AuthenticatedMatchCentre({
+  user,
+  token,
+  onAuthSuccess,
+  onLogout,
+}: AuthenticatedMatchCentreProps) {
   const [selectedMatchId, setSelectedMatchId] = useState<string>(DEFAULT_MATCH_ID);
   const [activeView, setActiveView] = useState<NavView>("overview");
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [seenChatCount, setSeenChatCount] = useState(0);
 
-  // Restore saved auth + register lightweight PWA Service Worker
+  // Restore alert preference + register lightweight PWA Service Worker after sign-in
   useEffect(() => {
     try {
-      const savedToken = localStorage.getItem("krikbuzz:token");
-      const savedUser = localStorage.getItem("krikbuzz:user");
-      if (savedToken && savedUser) {
-        setToken(savedToken);
-        setUser(JSON.parse(savedUser));
-      }
       if (localStorage.getItem("krikbuzz:alerts") === "true") {
         setAlertsEnabled(true);
       }
@@ -148,25 +236,11 @@ export default function KrikbuzzMatchCentre() {
       : Math.min(100, Math.round((legalBalls / totalLegalBalls) * 100));
 
   function handleAuthSuccess(auth: AuthResponse) {
-    setToken(auth.token);
-    setUser(auth.user);
-    try {
-      localStorage.setItem("krikbuzz:token", auth.token);
-      localStorage.setItem("krikbuzz:user", JSON.stringify(auth.user));
-    } catch {
-      // ignore
-    }
+    onAuthSuccess(auth, true);
   }
 
   function handleLogout() {
-    setToken(null);
-    setUser(null);
-    try {
-      localStorage.removeItem("krikbuzz:token");
-      localStorage.removeItem("krikbuzz:user");
-    } catch {
-      // ignore
-    }
+    onLogout();
   }
 
   async function handleToggleAlerts() {
