@@ -348,21 +348,25 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     }
 
     try {
-      const [matchRes, chatRes, lbRes] = await Promise.all([
+      const [matchRes, chatRes, lbRes] = await Promise.allSettled([
         api.getMatches(),
         api.getChat(matchId),
         api.getLeaderboard(matchId),
       ]);
+      if (matchRes.status !== "fulfilled") {
+        throw matchRes.reason;
+      }
       if (unmountedRef.current) return;
-      const found = matchRes.matches.find((m) => m.id === matchId) || matchRes.matches[0];
+      const found =
+        matchRes.value.matches.find((m) => m.id === matchId) || matchRes.value.matches[0];
       if (found) {
         setMatch(found);
         setScorecard(found.scorecard);
         setInningsSummaries(found.inningsSummaries || []);
         persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
       }
-      setChatMessages(chatRes.messages || []);
-      setLeaderboard(lbRes.leaderboard || []);
+      setChatMessages(chatRes.status === "fulfilled" ? chatRes.value.messages || [] : []);
+      setLeaderboard(lbRes.status === "fulfilled" ? lbRes.value.leaderboard || [] : []);
       setIsMockMode(false);
       setLoading(false);
       connectLiveWs();

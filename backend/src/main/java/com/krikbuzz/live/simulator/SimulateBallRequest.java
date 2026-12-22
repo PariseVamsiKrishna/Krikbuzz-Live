@@ -1,4 +1,4 @@
-package com.krikbuzz.live.match.dto;
+package com.krikbuzz.live.simulator;
 
 public record SimulateBallRequest(
         Integer runsBatter,

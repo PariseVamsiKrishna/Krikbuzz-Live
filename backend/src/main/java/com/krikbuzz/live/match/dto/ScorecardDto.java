@@ -11,6 +11,7 @@ public record ScorecardDto(
         int legalBalls,
         String overs,
         double runRate,
+        int currentOver,
         Integer target,
         List<BatterStatDto> batters,
         List<BowlerStatDto> bowlers

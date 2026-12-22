@@ -1,53 +1,52 @@
 package com.krikbuzz.live.match;
 
 import com.krikbuzz.live.common.AppException;
+import com.krikbuzz.live.common.events.BallRecordedEvent;
+import com.krikbuzz.live.common.events.InningsCompletedEvent;
+import com.krikbuzz.live.common.events.OverCompletedEvent;
 import com.krikbuzz.live.match.dto.BallDto;
 import com.krikbuzz.live.match.dto.BallScorecardSnapshot;
 import com.krikbuzz.live.match.dto.ScorecardDto;
-import com.krikbuzz.live.match.dto.SimulateBallRequest;
+import com.krikbuzz.live.simulator.CricketStateMachine;
+import com.krikbuzz.live.simulator.SimulateBallRequest;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Random;
 
 @Service
 public class BallIngestionService {
-    private static final String[] TEAM_A_BATTERS = {
-            "R. Sharma", "V. Kohli", "S. Yadav", "H. Pandya", "R. Jadeja",
-            "K. Rahul", "R. Pant", "S. Gill", "S. Iyer", "A. Patel", "J. Bumrah"
-    };
-    private static final String[] TEAM_B_BATTERS = {
-            "T. Head", "M. Marsh", "S. Smith", "G. Maxwell", "M. Stoinis",
-            "T. David", "M. Wade", "P. Cummins", "M. Starc", "A. Zampa", "J. Hazlewood"
-    };
-    private static final String[] TEAM_A_BOWLERS = {"J. Bumrah", "M. Shami", "M. Siraj", "H. Pandya", "R. Jadeja"};
-    private static final String[] TEAM_B_BOWLERS = {"M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "G. Maxwell"};
-
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final ScorecardCalculator scorecardCalculator;
+    private final CricketStateMachine stateMachine;
+    private final ApplicationEventPublisher eventPublisher;
     private final int oversPerInnings;
-    private final Random random = new Random();
+
+    public record RecordBallResult(BallDto ball, ScorecardDto scorecard) {}
 
     public BallIngestionService(
             MatchRepository matchRepository,
             BallRepository ballRepository,
             ScorecardCalculator scorecardCalculator,
-            @Value("${app.match.overs-per-innings:5}") int oversPerInnings
+            CricketStateMachine stateMachine,
+            ApplicationEventPublisher eventPublisher,
+            @Value("${app.simulator.overs-per-innings:${app.match.overs-per-innings:5}}") int oversPerInnings
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
+        this.stateMachine = stateMachine;
+        this.eventPublisher = eventPublisher;
         this.oversPerInnings = oversPerInnings;
     }
 
     @Transactional
-    public BallDto recordBall(String matchId, SimulateBallRequest req) {
+    public RecordBallResult recordBall(String matchId, SimulateBallRequest req) {
         Match match = matchRepository.findByIdForUpdate(matchId)
                 .orElseThrow(() -> AppException.notFound("Match not found: " + matchId));
 
@@ -56,50 +55,14 @@ public class BallIngestionService {
         List<Ball> existing = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(matchId, cycle, innings);
 
         int legalBefore = 0;
-        int wicketsBefore = 0;
         for (Ball b : existing) {
             if (b.isLegal()) legalBefore++;
-            if (b.isWicket()) wicketsBefore++;
         }
         int overNumber = (legalBefore / 6) + 1;
         int ballInOver = (legalBefore % 6) + 1;
 
-        String[] batters = innings == 1 ? TEAM_A_BATTERS : TEAM_B_BATTERS;
-        String[] bowlers = innings == 1 ? TEAM_B_BOWLERS : TEAM_A_BOWLERS;
-        String defaultBatter = batters[Math.min(wicketsBefore, batters.length - 1)];
-        String defaultBowler = bowlers[(overNumber - 1) % bowlers.length];
-
-        String extraType;
-        int runsBatter;
-        int runsExtras;
-        boolean isWicket;
-        String wicketType = null;
-
-        if (req == null || (req.runsBatter() == null && req.isWicket() == null && req.extraType() == null && req.runsExtras() == null)) {
-            int roll = random.nextInt(100);
-            if (roll < 18) { runsBatter = 0; runsExtras = 0; extraType = "NONE"; isWicket = false; }
-            else if (roll < 44) { runsBatter = 1; runsExtras = 0; extraType = "NONE"; isWicket = false; }
-            else if (roll < 60) { runsBatter = 2; runsExtras = 0; extraType = "NONE"; isWicket = false; }
-            else if (roll < 76) { runsBatter = 4; runsExtras = 0; extraType = "NONE"; isWicket = false; }
-            else if (roll < 86) { runsBatter = 6; runsExtras = 0; extraType = "NONE"; isWicket = false; }
-            else if (roll < 92) { runsBatter = 0; runsExtras = 0; extraType = "NONE"; isWicket = true; wicketType = "CAUGHT"; }
-            else if (roll < 96) { runsBatter = 0; runsExtras = 1; extraType = "WIDE"; isWicket = false; }
-            else { runsBatter = 1; runsExtras = 1; extraType = "NO_BALL"; isWicket = false; }
-        } else {
-            extraType = (req.extraType() == null || req.extraType().isBlank())
-                    ? "NONE" : req.extraType().trim().toUpperCase(Locale.ROOT);
-            runsBatter = req.runsBatter() == null ? 0 : Math.max(0, req.runsBatter());
-            runsExtras = req.runsExtras() != null
-                    ? Math.max(0, req.runsExtras())
-                    : (("WIDE".equals(extraType) || "NO_BALL".equals(extraType)) ? 1 : 0);
-            isWicket = Boolean.TRUE.equals(req.isWicket());
-            if (isWicket) {
-                wicketType = (req.wicketType() != null && !req.wicketType().isBlank())
-                        ? req.wicketType().trim().toUpperCase(Locale.ROOT) : "CAUGHT";
-            }
-        }
-
-        boolean isLegal = scorecardCalculator.isLegalDelivery(extraType);
+        CricketStateMachine.DeliveryOutcome outcome = stateMachine.resolve(req, innings, overNumber, existing);
+        boolean isLegal = scorecardCalculator.isLegalDelivery(outcome.extraType());
         int nextSeq = match.getLastSeq() + 1;
 
         Ball ball = new Ball();
@@ -110,13 +73,13 @@ public class BallIngestionService {
         ball.setOverNumber(overNumber);
         ball.setBallInOver(ballInOver);
         ball.setLegal(isLegal);
-        ball.setRunsBatter(runsBatter);
-        ball.setRunsExtras(runsExtras);
-        ball.setExtraType(extraType);
-        ball.setWicket(isWicket);
-        ball.setWicketType(wicketType);
-        ball.setBatterName(req != null && req.batterName() != null && !req.batterName().isBlank() ? req.batterName().trim() : defaultBatter);
-        ball.setBowlerName(req != null && req.bowlerName() != null && !req.bowlerName().isBlank() ? req.bowlerName().trim() : defaultBowler);
+        ball.setRunsBatter(outcome.runsBatter());
+        ball.setRunsExtras(outcome.runsExtras());
+        ball.setExtraType(outcome.extraType());
+        ball.setWicket(outcome.isWicket());
+        ball.setWicketType(outcome.wicketType());
+        ball.setBatterName(outcome.batterName());
+        ball.setBowlerName(outcome.bowlerName());
         ball.setCreatedAt(Instant.now());
         ballRepository.save(ball);
 
@@ -125,14 +88,16 @@ public class BallIngestionService {
         updated.add(ball);
 
         Integer target = innings == 2 ? ballRepository.sumInningsRuns(matchId, cycle, (short) 1) + 1 : null;
-        ScorecardDto sc = scorecardCalculator.calculateScorecard(match, updated, innings, target);
-        boolean inningsDone = sc.wickets() >= 10
-                || sc.legalBalls() >= oversPerInnings * 6
-                || (innings == 2 && target != null && sc.runs() >= target);
+        ScorecardDto rawSc = scorecardCalculator.calculateScorecard(match, updated, innings, target, overNumber);
+        int legalAfter = rawSc.legalBalls();
+        boolean overCompleted = isLegal && legalAfter > 0 && (legalAfter % 6 == 0);
+        boolean inningsCompleted = rawSc.wickets() >= 10
+                || legalAfter >= oversPerInnings * 6
+                || (innings == 2 && target != null && rawSc.runs() >= target);
 
         match.setLastSeq(nextSeq);
         match.setStatus("LIVE");
-        if (inningsDone) {
+        if (inningsCompleted) {
             if (innings == 1) {
                 match.setCurrentInnings((short) 2);
                 match.setCurrentOver(1);
@@ -142,11 +107,36 @@ public class BallIngestionService {
                 match.setCurrentOver(1);
             }
         } else {
-            match.setCurrentOver((sc.legalBalls() / 6) + 1);
+            match.setCurrentOver((legalAfter / 6) + 1);
         }
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
 
-        return scorecardCalculator.toBallDto(ball, new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()));
+        BallDto ballDto = scorecardCalculator.toBallDto(
+                ball, new BallScorecardSnapshot(rawSc.runs(), rawSc.wickets(), rawSc.overs(), rawSc.runRate()));
+        ScorecardDto emittedSc = new ScorecardDto(
+                rawSc.innings(), rawSc.battingTeam(), rawSc.bowlingTeam(), rawSc.runs(), rawSc.wickets(),
+                rawSc.legalBalls(), rawSc.overs(), rawSc.runRate(), match.getCurrentOver(),
+                rawSc.target(), rawSc.batters(), rawSc.bowlers()
+        );
+
+        // Published strictly AFTER_COMMIT by BallEventBroadcastListener (zero DB/WS skew)
+        eventPublisher.publishEvent(new BallRecordedEvent(matchId, cycle, nextSeq, ballDto, emittedSc));
+
+        if (overCompleted) {
+            int overRuns = 0;
+            for (Ball b : updated) {
+                if (b.getOverNumber() == overNumber) {
+                    overRuns += b.getTotalRuns();
+                }
+            }
+            eventPublisher.publishEvent(new OverCompletedEvent(matchId, cycle, innings, overNumber, overRuns));
+        }
+
+        if (inningsCompleted) {
+            eventPublisher.publishEvent(new InningsCompletedEvent(matchId, cycle, innings));
+        }
+
+        return new RecordBallResult(ballDto, emittedSc);
     }
 }

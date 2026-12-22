@@ -30,6 +30,16 @@ public class ScorecardCalculator {
     }
 
     public ScorecardDto calculateScorecard(Match match, List<Ball> inningsBalls, int innings, Integer target) {
+        return calculateScorecard(match, inningsBalls, innings, target, match.getCurrentOver());
+    }
+
+    public ScorecardDto calculateScorecard(
+            Match match,
+            List<Ball> inningsBalls,
+            int innings,
+            Integer target,
+            int currentOver
+    ) {
         String battingTeam = innings == 1 ? match.getTeamA() : match.getTeamB();
         String bowlingTeam = innings == 1 ? match.getTeamB() : match.getTeamA();
 
@@ -79,7 +89,7 @@ public class ScorecardCalculator {
         return new ScorecardDto(
                 innings, battingTeam, bowlingTeam, totalRuns, wickets, legalBalls,
                 formatOvers(legalBalls), calculateRunRate(totalRuns, legalBalls),
-                target, batterDtos, bowlerDtos
+                currentOver, target, batterDtos, bowlerDtos
         );
     }
 

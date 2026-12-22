@@ -2,11 +2,13 @@ package com.krikbuzz.live.match;
 
 import com.krikbuzz.live.match.dto.BallDto;
 import com.krikbuzz.live.match.dto.MatchDto;
-import com.krikbuzz.live.match.dto.SimulateBallRequest;
+import com.krikbuzz.live.simulator.SimulateBallRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -35,11 +37,15 @@ public class MatchController {
     }
 
     @PostMapping("/{id}/simulate")
-    public ResponseEntity<Map<String, BallDto>> simulateBall(
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> simulateBall(
             @PathVariable("id") String matchId,
             @RequestBody(required = false) SimulateBallRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(Map.of("ball", ballIngestionService.recordBall(matchId, request)));
+        BallIngestionService.RecordBallResult result = ballIngestionService.recordBall(matchId, request);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ball", result.ball());
+        body.put("scorecard", result.scorecard());
+        return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 }

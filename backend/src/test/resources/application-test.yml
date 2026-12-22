@@ -1,4 +1,9 @@
 spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
   datasource:
     url: jdbc:h2:mem:krikbuzz_m1_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
     driver-class-name: org.h2.Driver
@@ -13,6 +18,12 @@ spring:
     locations: classpath:db/migration
 
 app:
+  redis:
+    enabled: false
+  simulator:
+    enabled: false
+    overs-per-innings: 5
+    match-id: demo
   jwt:
     secret: test-jwt-secret-key-for-krikbuzz-live-m1-tests-2026-secure
   admin:

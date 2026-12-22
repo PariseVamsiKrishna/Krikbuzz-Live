@@ -1,0 +1,75 @@
+package com.krikbuzz.live.simulator;
+
+import com.krikbuzz.live.match.BallIngestionService;
+import com.krikbuzz.live.match.MatchRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+import java.util.UUID;
+
+@Component
+public class DemoMatchSimulator {
+    private static final Logger log = LoggerFactory.getLogger(DemoMatchSimulator.class);
+
+    private final BallIngestionService ballIngestionService;
+    private final MatchRepository matchRepository;
+    private final StringRedisTemplate redisTemplate;
+    private final boolean enabled;
+    private final boolean redisEnabled;
+    private final String matchId;
+    private final String instanceId = UUID.randomUUID().toString();
+
+    public DemoMatchSimulator(
+            BallIngestionService ballIngestionService,
+            MatchRepository matchRepository,
+            @Autowired(required = false) StringRedisTemplate redisTemplate,
+            @Value("${app.simulator.enabled:true}") boolean enabled,
+            @Value("${app.redis.enabled:true}") boolean redisEnabled,
+            @Value("${app.simulator.match-id:demo}") String matchId
+    ) {
+        this.ballIngestionService = ballIngestionService;
+        this.matchRepository = matchRepository;
+        this.redisTemplate = redisTemplate;
+        this.enabled = enabled;
+        this.redisEnabled = redisEnabled;
+        this.matchId = matchId;
+    }
+
+    @Scheduled(fixedRateString = "${app.simulator.rate-ms:3000}", initialDelay = 3000)
+    public void tick() {
+        if (!enabled) {
+            return;
+        }
+        if (!acquireLeaderLock()) {
+            return;
+        }
+        try {
+            if (matchRepository.existsById(matchId)) {
+                ballIngestionService.recordBall(matchId, null);
+            }
+        } catch (Exception e) {
+            log.warn("Simulator tick failed for match {}: {}", matchId, e.getMessage());
+        }
+    }
+
+    private boolean acquireLeaderLock() {
+        if (!redisEnabled || redisTemplate == null) {
+            return true;
+        }
+        try {
+            String lockKey = "krikbuzz:sim:lock:" + matchId;
+            Boolean acquired = redisTemplate.opsForValue()
+                    .setIfAbsent(lockKey, instanceId, Duration.ofMillis(2500));
+            return Boolean.TRUE.equals(acquired);
+        } catch (Exception e) {
+            log.debug("Redis simulator lock unavailable, proceeding locally: {}", e.getMessage());
+            return true;
+        }
+    }
+}

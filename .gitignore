@@ -15,3 +15,5 @@ frontend/*.tsbuildinfo
 *.iml
 .DS_Store
 Thumbs.db
+load-test/node_modules/
+
