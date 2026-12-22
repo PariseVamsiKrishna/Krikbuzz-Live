@@ -8,5 +8,6 @@ public record BallRecordedEvent(
         int matchCycle,
         int seq,
         BallDto ball,
-        ScorecardDto scorecard
+        ScorecardDto scorecard,
+        boolean generateAiCommentary
 ) {}

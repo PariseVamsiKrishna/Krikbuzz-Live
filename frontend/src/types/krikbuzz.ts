@@ -86,8 +86,51 @@ export interface MatchData {
   currentInnings: number;
   currentOver: number;
   lastSeq: number;
+  oversPerInnings?: number;
+  battingTeam?: string;
+  bowlingTeam?: string;
+  mode?: "MANUAL" | "SIMULATED";
+  simulatorPaused?: boolean;
+  teamASquad?: string[];
+  teamBSquad?: string[];
+  tossInfo?: string | null;
+  venue?: string | null;
   scorecard: Scorecard;
   inningsSummaries: InningsSummary[];
+}
+
+export interface CreateMatchPayload {
+  id?: string;
+  teamA: string;
+  teamB: string;
+  battingFirst: string;
+  oversPerInnings: number;
+  venue?: string;
+  tossInfo?: string;
+  mode: "MANUAL" | "SIMULATED";
+  status?: "LIVE" | "UPCOMING";
+  teamASquad?: string[];
+  teamBSquad?: string[];
+}
+
+export interface UpdateMatchPayload {
+  status?: "LIVE" | "UPCOMING" | "COMPLETED";
+  simulatorPaused?: boolean;
+  tossInfo?: string;
+  venue?: string;
+  mode?: "MANUAL" | "SIMULATED";
+}
+
+export interface SimulateBallPayload {
+  runsBatter?: number;
+  runsExtras?: number;
+  extraType?: string;
+  isWicket?: boolean;
+  wicketType?: string | null;
+  batterName?: string;
+  bowlerName?: string;
+  commentary?: string;
+  generateAiCommentary?: boolean;
 }
 
 export interface Prediction {
@@ -126,7 +169,8 @@ export type NavView =
   | "predict"
   | "chat"
   | "ask"
-  | "leaderboard";
+  | "leaderboard"
+  | "admin";
 
 export type FeedFilter = "all" | "highlights" | "summary";
 

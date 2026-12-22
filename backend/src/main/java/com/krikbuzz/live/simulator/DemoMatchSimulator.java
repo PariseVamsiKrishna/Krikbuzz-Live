@@ -1,6 +1,7 @@
 package com.krikbuzz.live.simulator;
 
 import com.krikbuzz.live.match.BallIngestionService;
+import com.krikbuzz.live.match.Match;
 import com.krikbuzz.live.match.MatchRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,16 +44,18 @@ public class DemoMatchSimulator {
 
     @Scheduled(fixedRateString = "${app.simulator.rate-ms:3000}", initialDelay = 3000)
     public void tick() {
-        if (!enabled) {
-            return;
-        }
-        if (!acquireLeaderLock()) {
+        if (!enabled || !acquireLeaderLock()) {
             return;
         }
         try {
-            if (matchRepository.existsById(matchId)) {
-                ballIngestionService.recordBall(matchId, null);
+            Match match = matchRepository.findById(matchId).orElse(null);
+            if (match == null
+                    || match.isSimulatorPaused()
+                    || "MANUAL".equalsIgnoreCase(match.getMode())
+                    || "COMPLETED".equalsIgnoreCase(match.getStatus())) {
+                return;
             }
+            ballIngestionService.recordBall(matchId, null);
         } catch (Exception e) {
             log.warn("Simulator tick failed for match {}: {}", matchId, e.getMessage());
         }

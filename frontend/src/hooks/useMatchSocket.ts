@@ -6,6 +6,7 @@ import {
   answerMockQuestion,
   buildMatchSnapshot,
   checkMockModeration,
+  commentaryForBall,
   createInitialMockState,
   MockEngineState,
   stepMockDelivery,
@@ -14,12 +15,15 @@ import {
   Ball,
   ChatMessage,
   ConnectionState,
+  CreateMatchPayload,
   InningsSummary,
   LeaderboardEntry,
   MatchData,
   OverStat,
   Prediction,
   Scorecard,
+  SimulateBallPayload,
+  UpdateMatchPayload,
   User,
 } from "@/types/krikbuzz";
 
@@ -31,6 +35,7 @@ interface UseMatchSocketOptions {
 }
 
 export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
+  const [matches, setMatches] = useState<MatchData[]>([]);
   const [match, setMatch] = useState<MatchData | null>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
@@ -52,6 +57,8 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mockStateRef = useRef<MockEngineState | null>(null);
+  const mockEnginesRef = useRef<Map<string, MockEngineState>>(new Map());
+  const matchIdRef = useRef<string>(matchId);
   const mockChatTimesRef = useRef<number[]>([]);
   const retryAttemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
@@ -60,6 +67,10 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   useEffect(() => {
     onWicketRef.current = onWicket;
   }, [onWicket]);
+
+  useEffect(() => {
+    matchIdRef.current = matchId;
+  }, [matchId]);
 
   const persistOfflineCache = useCallback(
     (nextMatch: MatchData | null, nextScorecard: Scorecard | null, nextBalls: Ball[]) => {
@@ -135,14 +146,12 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     return sortedDesc;
   }, []);
 
+  const syncMockMatches = useCallback(() => {
+    setMatches(Array.from(mockEnginesRef.current.values()).map(buildMatchSnapshot));
+  }, []);
+
   const applyMockTick = useCallback(
-    (forced?: {
-      runsBatter: number;
-      runsExtras: number;
-      extraType: string;
-      isWicket: boolean;
-      wicketType: string | null;
-    }) => {
+    (forced?: SimulateBallPayload) => {
       const engine = mockStateRef.current;
       if (!engine || unmountedRef.current) return null;
 
@@ -151,6 +160,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
       setMatch(result.match);
       setScorecard(result.scorecard);
       setInningsSummaries([...engine.summaries]);
+      syncMockMatches();
       if (result.leaderboardUpdated) {
         setLeaderboard([...engine.leaderboard]);
         setMyPredictions([...engine.predictions].reverse());
@@ -158,27 +168,34 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
       persistOfflineCache(result.match, result.scorecard, sortedDesc);
 
       // Patch AI commentary asynchronously after 850ms to mirror real WS commentary events
-      const targetSeq = result.ball.seq;
-      const commentary = result.pendingCommentary;
-      setTimeout(() => {
-        if (unmountedRef.current) return;
-        const existing = ballMapRef.current.get(targetSeq);
-        if (existing) {
-          ballMapRef.current.set(targetSeq, { ...existing, aiCommentary: commentary });
-          setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
-        }
-      }, 850);
+      if (result.pendingCommentary) {
+        const targetSeq = result.ball.seq;
+        const activeId = engine.matchId;
+        const commentary = result.pendingCommentary;
+        setTimeout(() => {
+          if (unmountedRef.current || matchIdRef.current !== activeId) return;
+          const existing = ballMapRef.current.get(targetSeq);
+          if (existing) {
+            ballMapRef.current.set(targetSeq, { ...existing, aiCommentary: commentary });
+            setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+          }
+        }, 850);
+      }
 
       return result.ball;
     },
-    [upsertBall, persistOfflineCache]
+    [upsertBall, persistOfflineCache, syncMockMatches]
   );
 
   const startMockMode = useCallback(() => {
     if (unmountedRef.current) return;
-    if (mockIntervalRef.current) return;
+    if (mockIntervalRef.current) clearInterval(mockIntervalRef.current);
 
-    const engine = createInitialMockState(matchId);
+    let engine = mockEnginesRef.current.get(matchId);
+    if (!engine) {
+      engine = createInitialMockState(matchId);
+      mockEnginesRef.current.set(matchId, engine);
+    }
     mockStateRef.current = engine;
     const snap = buildMatchSnapshot(engine);
     const map = new Map<number, Ball>();
@@ -194,7 +211,9 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     setScorecard(snap.scorecard);
     setChatMessages([...engine.chat]);
     setLeaderboard([...engine.leaderboard]);
+    setMyPredictions([...engine.predictions].reverse());
     setInningsSummaries([...engine.summaries]);
+    syncMockMatches();
     setIsMockMode(true);
     setConnectionState("mock");
     setError(null);
@@ -202,9 +221,11 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     persistOfflineCache(snap, snap.scorecard, sortedDesc);
 
     mockIntervalRef.current = setInterval(() => {
+      const cur = mockStateRef.current;
+      if (!cur || cur.simulatorPaused || cur.mode === "MANUAL" || cur.status !== "LIVE") return;
       applyMockTick();
     }, 3000);
-  }, [matchId, applyMockTick, persistOfflineCache]);
+  }, [matchId, applyMockTick, persistOfflineCache, syncMockMatches]);
 
   const stopMockMode = useCallback(() => {
     if (mockIntervalRef.current) {
@@ -268,6 +289,9 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
                     lastSeq: Math.max(m.lastSeq, incomingBall.seq),
                     scorecard: next,
                   };
+                  setMatches((list) =>
+                    list.map((item) => (item.id === updatedMatch.id ? updatedMatch : item))
+                  );
                   persistOfflineCache(updatedMatch, next, sortedDesc);
                   return updatedMatch;
                 });
@@ -306,6 +330,19 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
                 return [...filtered, { innings: msg.innings, highlights: msg.highlights }];
               });
             }
+            break;
+          }
+          case "match_status": {
+            const patch: Partial<MatchData> = {};
+            if (msg.status !== undefined) patch.status = msg.status;
+            if (msg.tossInfo !== undefined) patch.tossInfo = msg.tossInfo;
+            if (msg.venue !== undefined) patch.venue = msg.venue;
+            if (msg.simulatorPaused !== undefined) patch.simulatorPaused = msg.simulatorPaused;
+            if (msg.mode !== undefined) patch.mode = msg.mode;
+            setMatch((prev) => (prev && prev.id === msg.matchId ? { ...prev, ...patch } : prev));
+            setMatches((list) =>
+              list.map((item) => (item.id === msg.matchId ? { ...item, ...patch } : item))
+            );
             break;
           }
           default:
@@ -357,8 +394,9 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
         throw matchRes.reason;
       }
       if (unmountedRef.current) return;
-      const found =
-        matchRes.value.matches.find((m) => m.id === matchId) || matchRes.value.matches[0];
+      const allMatches = matchRes.value.matches || [];
+      setMatches(allMatches);
+      const found = allMatches.find((m) => m.id === matchId) || allMatches[0];
       if (found) {
         setMatch(found);
         setScorecard(found.scorecard);
@@ -386,6 +424,14 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
 
   useEffect(() => {
     unmountedRef.current = false;
+    ballMapRef.current = new Map();
+    lastSeqRef.current = 0;
+    setBalls([]);
+    setChatMessages([]);
+    setLeaderboard([]);
+    setMyPredictions([]);
+    setInningsSummaries([]);
+    setLoading(true);
     bootstrap();
 
     const handleOnline = () => {
@@ -537,16 +583,127 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     [isMockMode, matchId]
   );
 
-  const simulateNextBall = useCallback(
-    async (token: string | null) => {
+  const postBall = useCallback(
+    async (payload: SimulateBallPayload, token: string | null) => {
       if (isMockMode) {
-        return applyMockTick();
+        return applyMockTick(payload);
       }
-      if (!token) return null;
-      const res = await api.simulateBall(matchId, token, {});
+      if (!token) {
+        throw new ApiClientError(401, "Admin sign-in required");
+      }
+      const res = await api.simulateBall(matchId, token, payload);
       return res.ball;
     },
     [isMockMode, applyMockTick, matchId]
+  );
+
+  const simulateNextBall = useCallback(
+    async (token: string | null) => postBall({}, token),
+    [postBall]
+  );
+
+  const createMatch = useCallback(
+    async (payload: CreateMatchPayload, token: string | null): Promise<MatchData> => {
+      if (isMockMode) {
+        const slug =
+          payload.id?.trim() ||
+          `${payload.teamA}-vs-${payload.teamB}-${Math.random().toString(36).slice(2, 8)}`
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "");
+        if (mockEnginesRef.current.has(slug)) {
+          throw new ApiClientError(409, `Match "${slug}" already exists`);
+        }
+        const engine = createInitialMockState(slug, payload);
+        mockEnginesRef.current.set(slug, engine);
+        const snap = buildMatchSnapshot(engine);
+        syncMockMatches();
+        return snap;
+      }
+      if (!token) {
+        throw new ApiClientError(401, "Admin sign-in required");
+      }
+      const res = await api.createMatch(payload, token);
+      setMatches((prev) => [res.match, ...prev.filter((m) => m.id !== res.match.id)]);
+      return res.match;
+    },
+    [isMockMode, syncMockMatches]
+  );
+
+  const updateMatch = useCallback(
+    async (
+      targetId: string,
+      payload: UpdateMatchPayload,
+      token: string | null
+    ): Promise<MatchData> => {
+      if (isMockMode) {
+        const engine = mockEnginesRef.current.get(targetId);
+        if (!engine) {
+          throw new ApiClientError(404, "Match not found");
+        }
+        if (payload.status !== undefined) engine.status = payload.status;
+        if (payload.simulatorPaused !== undefined) engine.simulatorPaused = payload.simulatorPaused;
+        if (payload.tossInfo !== undefined) engine.tossInfo = payload.tossInfo;
+        if (payload.venue !== undefined) engine.venue = payload.venue;
+        if (payload.mode !== undefined) engine.mode = payload.mode;
+        const snap = buildMatchSnapshot(engine);
+        if (targetId === matchId) setMatch(snap);
+        syncMockMatches();
+        return snap;
+      }
+      if (!token) {
+        throw new ApiClientError(401, "Admin sign-in required");
+      }
+      const res = await api.updateMatch(targetId, payload, token);
+      if (targetId === matchId) setMatch(res.match);
+      setMatches((prev) => prev.map((m) => (m.id === targetId ? res.match : m)));
+      return res.match;
+    },
+    [isMockMode, matchId, syncMockMatches]
+  );
+
+  const updateCommentary = useCallback(
+    async (seq: number, commentary: string, token: string | null): Promise<string> => {
+      if (isMockMode) {
+        const existing = ballMapRef.current.get(seq);
+        if (!existing) throw new ApiClientError(404, `Ball seq #${seq} not found`);
+        const updated = { ...existing, aiCommentary: commentary };
+        ballMapRef.current.set(seq, updated);
+        setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+        return commentary;
+      }
+      if (!token) throw new ApiClientError(401, "Admin sign-in required");
+      const res = await api.updateCommentary(matchId, seq, commentary, token);
+      const existing = ballMapRef.current.get(seq);
+      if (existing) {
+        ballMapRef.current.set(seq, { ...existing, aiCommentary: res.commentary });
+        setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+      }
+      return res.commentary;
+    },
+    [isMockMode, matchId]
+  );
+
+  const regenerateAiCommentary = useCallback(
+    async (seq: number, token: string | null): Promise<string> => {
+      if (isMockMode) {
+        const existing = ballMapRef.current.get(seq);
+        if (!existing) throw new ApiClientError(404, `Ball seq #${seq} not found`);
+        const generated = commentaryForBall(existing);
+        ballMapRef.current.set(seq, { ...existing, aiCommentary: generated });
+        setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+        return generated;
+      }
+      if (!token) throw new ApiClientError(401, "Admin sign-in required");
+      const res = await api.regenerateAiCommentary(matchId, seq, token);
+      const existing = ballMapRef.current.get(seq);
+      if (existing) {
+        ballMapRef.current.set(seq, { ...existing, aiCommentary: res.commentary });
+        setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+      }
+      return res.commentary;
+    },
+    [isMockMode, matchId]
   );
 
   const overStats: OverStat[] = useMemo(() => {
@@ -564,6 +721,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   }, [balls, scorecard?.innings, match?.currentInnings]);
 
   return {
+    matches,
     match,
     scorecard,
     balls,
@@ -582,5 +740,10 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     refreshMyPredictions,
     askMatch,
     simulateNextBall,
+    createMatch,
+    updateMatch,
+    postBall,
+    updateCommentary,
+    regenerateAiCommentary,
   };
 }

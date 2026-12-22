@@ -9,20 +9,20 @@ import java.util.Random;
 
 @Component
 public class CricketStateMachine {
-    public static final String[] TEAM_A_BATTERS = {
+    public static final List<String> DEFAULT_TEAM_A_BATTERS = List.of(
             "R. Sharma", "V. Kohli", "S. Gill", "S. Yadav", "H. Pandya",
             "R. Pant", "R. Jadeja", "A. Patel", "K. Yadav", "M. Shami", "J. Bumrah"
-    };
-    public static final String[] TEAM_B_BATTERS = {
+    );
+    public static final List<String> DEFAULT_TEAM_B_BATTERS = List.of(
             "T. Head", "M. Marsh", "S. Smith", "G. Maxwell", "M. Stoinis",
             "T. David", "M. Wade", "P. Cummins", "M. Starc", "A. Zampa", "J. Hazlewood"
-    };
-    public static final String[] TEAM_A_BOWLERS = {
+    );
+    public static final List<String> DEFAULT_TEAM_A_BOWLERS = List.of(
             "J. Bumrah", "M. Shami", "M. Siraj", "H. Pandya", "R. Jadeja"
-    };
-    public static final String[] TEAM_B_BOWLERS = {
+    );
+    public static final List<String> DEFAULT_TEAM_B_BOWLERS = List.of(
             "M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "G. Maxwell"
-    };
+    );
     private static final String[] WICKET_TYPES = {"CAUGHT", "BOWLED", "LBW", "CAUGHT_BEHIND", "RUN_OUT"};
 
     private final Random random = new Random();
@@ -37,20 +37,37 @@ public class CricketStateMachine {
             String bowlerName
     ) {}
 
-    public DeliveryOutcome resolve(SimulateBallRequest req, int innings, int overNumber, List<Ball> inningsBalls) {
-        String[] batters = innings == 1 ? TEAM_A_BATTERS : TEAM_B_BATTERS;
-        String[] bowlers = innings == 1 ? TEAM_B_BOWLERS : TEAM_A_BOWLERS;
+    public DeliveryOutcome resolve(
+            SimulateBallRequest req,
+            int innings,
+            int overNumber,
+            List<Ball> inningsBalls,
+            List<String> battingSquad,
+            List<String> bowlingSquad
+    ) {
+        List<String> batters = (battingSquad != null && !battingSquad.isEmpty())
+                ? battingSquad
+                : (innings == 1 ? DEFAULT_TEAM_A_BATTERS : DEFAULT_TEAM_B_BATTERS);
+        List<String> bowlers = (bowlingSquad != null && !bowlingSquad.isEmpty())
+                ? bowlingSquad
+                : (innings == 1 ? DEFAULT_TEAM_B_BOWLERS : DEFAULT_TEAM_A_BOWLERS);
 
         int wickets = 0;
         for (Ball b : inningsBalls) {
             if (b.isWicket()) wickets++;
         }
-        String defaultBatter = batters[Math.min(wickets, batters.length - 1)];
-        String defaultBowler = bowlers[(Math.max(overNumber, 1) - 1) % bowlers.length];
+        String defaultBatter = batters.get(Math.min(wickets, batters.size() - 1));
+        String defaultBowler = bowlers.get((Math.max(overNumber, 1) - 1) % bowlers.size());
 
         if (req == null || (req.runsBatter() == null && req.runsExtras() == null
                 && req.extraType() == null && req.isWicket() == null)) {
-            return generateWeighted(defaultBatter, defaultBowler);
+            DeliveryOutcome auto = generateWeighted(defaultBatter, defaultBowler);
+            String batter = (req != null && req.batterName() != null && !req.batterName().isBlank())
+                    ? req.batterName().trim() : auto.batterName();
+            String bowler = (req != null && req.bowlerName() != null && !req.bowlerName().isBlank())
+                    ? req.bowlerName().trim() : auto.bowlerName();
+            return new DeliveryOutcome(auto.runsBatter(), auto.runsExtras(), auto.extraType(),
+                    auto.isWicket(), auto.wicketType(), batter, bowler);
         }
 
         String extraType = (req.extraType() == null || req.extraType().isBlank())

@@ -2,9 +2,13 @@ import {
   AuthResponse,
   Ball,
   ChatMessage,
+  CreateMatchPayload,
   LeaderboardEntry,
   MatchData,
   Prediction,
+  Scorecard,
+  SimulateBallPayload,
+  UpdateMatchPayload,
 } from "@/types/krikbuzz";
 
 export const API_BASE =
@@ -33,7 +37,7 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
   token?: string | null,
-  timeoutMs = 6000
+  timeoutMs = 8000
 ): Promise<T> {
   if (!API_BASE) {
     throw new ApiClientError(0, "Backend URL not configured");
@@ -120,14 +124,38 @@ export const api = {
       token
     ),
 
-  simulateBall: (
-    matchId: string,
-    token: string,
-    body?: { runsBatter?: number; isWicket?: boolean; extraType?: string }
-  ) =>
-    request<{ ball: Ball }>(
+  simulateBall: (matchId: string, token: string, body?: SimulateBallPayload) =>
+    request<{ ball: Ball; scorecard?: Scorecard }>(
       `/api/matches/${matchId}/simulate`,
       { method: "POST", body: JSON.stringify(body || {}) },
+      token
+    ),
+
+  createMatch: (payload: CreateMatchPayload, token: string) =>
+    request<{ match: MatchData }>(
+      "/api/admin/matches",
+      { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateMatch: (matchId: string, payload: UpdateMatchPayload, token: string) =>
+    request<{ match: MatchData }>(
+      `/api/admin/matches/${encodeURIComponent(matchId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateCommentary: (matchId: string, seq: number, commentary: string, token: string) =>
+    request<{ seq: number; matchId: string; commentary: string }>(
+      `/api/admin/matches/${encodeURIComponent(matchId)}/balls/${seq}/commentary`,
+      { method: "PATCH", body: JSON.stringify({ commentary }) },
+      token
+    ),
+
+  regenerateAiCommentary: (matchId: string, seq: number, token: string) =>
+    request<{ seq: number; matchId: string; commentary: string }>(
+      `/api/admin/matches/${encodeURIComponent(matchId)}/balls/${seq}/commentary/ai`,
+      { method: "POST" },
       token
     ),
 

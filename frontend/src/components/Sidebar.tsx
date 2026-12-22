@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Home,
   MessageSquare,
+  Radio,
   Search,
   Sparkles,
   Target,
@@ -28,6 +29,7 @@ interface SidebarProps {
   matchInnings: number;
   progressPct: number;
   user: User | null;
+  isAdmin?: boolean;
   onOpenAuth: () => void;
   onOpenSearch: () => void;
 }
@@ -51,6 +53,7 @@ export function Sidebar({
   matchInnings,
   progressPct,
   user,
+  isAdmin = false,
   onOpenAuth,
   onOpenSearch,
 }: SidebarProps) {
@@ -90,6 +93,7 @@ export function Sidebar({
   }> = [
     { id: "ask", label: "Ask the Match", icon: Sparkles },
     { id: "leaderboard", label: "Leaderboard", icon: Trophy },
+    ...(isAdmin ? [{ id: "admin" as NavView, label: "Admin Studio", icon: Radio }] : []),
   ];
 
   const feedSubItems: Array<{ id: FeedFilter; label: string }> = [

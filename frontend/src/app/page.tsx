@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bell, BellOff, Plus, Search, User as UserIcon, WifiOff, X } from "lucide-react";
+import { AdminStudioView } from "@/components/AdminStudioView";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
 import { ChatView } from "@/components/ChatView";
 import { LiveFeedView } from "@/components/LiveFeedView";
+import { MatchSwitcher } from "@/components/MatchSwitcher";
 import { MobileNav } from "@/components/MobileNav";
 import { OverviewView } from "@/components/OverviewView";
 import { PredictionsView } from "@/components/PredictionsView";
@@ -23,9 +25,11 @@ const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   chat: { title: "Fan Chat", desc: "Moderated real-time stadium banter" },
   ask: { title: "Ask the Match", desc: "Strictly grounded AI Q&A" },
   leaderboard: { title: "Leaderboard", desc: "Live prediction rankings" },
+  admin: { title: "Admin Studio", desc: "Create matches, score live & broadcast commentary" },
 };
 
 export default function KrikbuzzMatchCentre() {
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(DEFAULT_MATCH_ID);
   const [activeView, setActiveView] = useState<NavView>("overview");
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -87,6 +91,7 @@ export default function KrikbuzzMatchCentre() {
   );
 
   const {
+    matches,
     match,
     scorecard,
     balls,
@@ -105,10 +110,19 @@ export default function KrikbuzzMatchCentre() {
     refreshMyPredictions,
     askMatch,
     simulateNextBall,
+    createMatch,
+    updateMatch,
+    postBall,
+    updateCommentary,
+    regenerateAiCommentary,
   } = useMatchSocket({
-    matchId: DEFAULT_MATCH_ID,
+    matchId: selectedMatchId,
     onWicket: handleWicket,
   });
+
+  useEffect(() => {
+    setSeenChatCount(0);
+  }, [selectedMatchId]);
 
   useEffect(() => {
     refreshMyPredictions(token);
@@ -127,10 +141,11 @@ export default function KrikbuzzMatchCentre() {
   const currentOver = match?.currentOver ?? 1;
   const openOver = currentOver + 1;
   const legalBalls = scorecard?.legalBalls ?? 0;
+  const totalLegalBalls = match?.oversPerInnings ? match.oversPerInnings * 6 : TOTAL_LEGAL_BALLS;
   const progressPct =
     currentInnings === 2 && scorecard?.target
       ? Math.min(100, Math.round(((scorecard.runs ?? 0) / scorecard.target) * 100))
-      : Math.min(100, Math.round((legalBalls / TOTAL_LEGAL_BALLS) * 100));
+      : Math.min(100, Math.round((legalBalls / totalLegalBalls) * 100));
 
   function handleAuthSuccess(auth: AuthResponse) {
     setToken(auth.token);
@@ -202,6 +217,7 @@ export default function KrikbuzzMatchCentre() {
           matchInnings={currentInnings}
           progressPct={progressPct}
           user={user}
+          isAdmin={user?.role === "admin"}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
@@ -215,15 +231,20 @@ export default function KrikbuzzMatchCentre() {
                 {meta.title}
               </h1>
               <p aria-live="polite" className="mt-0.5 truncate text-xs text-zinc-400">
-                Demo Match · {match?.teamA || "IND"} vs {match?.teamB || "AUS"} · Innings{" "}
-                {currentInnings}
+                {match?.id === "demo" || !match ? "Demo Match" : match.venue || match.id} ·{" "}
+                {match?.teamA || "IND"} vs {match?.teamB || "AUS"} · Innings {currentInnings}
                 <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
                   ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
                 </span>
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <MatchSwitcher
+                matches={matches}
+                selectedMatchId={selectedMatchId}
+                onSelect={setSelectedMatchId}
+              />
               {/* Secondary dark-glass Live Status Pill */}
               <span
                 role="status"
@@ -380,6 +401,24 @@ export default function KrikbuzzMatchCentre() {
                   onRequireAuth={() => setAuthOpen(true)}
                 />
               )}
+
+              {activeView === "admin" && (
+                <AdminStudioView
+                  user={user}
+                  token={token}
+                  matches={matches}
+                  activeMatch={match}
+                  scorecard={scorecard}
+                  balls={balls}
+                  onSelectMatch={setSelectedMatchId}
+                  onCreateMatch={createMatch}
+                  onUpdateMatch={updateMatch}
+                  onPostBall={postBall}
+                  onUpdateCommentary={updateCommentary}
+                  onRegenerateAiCommentary={regenerateAiCommentary}
+                  onRequireAuth={() => setAuthOpen(true)}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </main>
@@ -390,6 +429,7 @@ export default function KrikbuzzMatchCentre() {
         activeView={activeView}
         onSelectView={setActiveView}
         unreadChat={unreadChat}
+        isAdmin={user?.role === "admin"}
       />
 
       {/* Quick Search / Command Palette (⌘K) */}

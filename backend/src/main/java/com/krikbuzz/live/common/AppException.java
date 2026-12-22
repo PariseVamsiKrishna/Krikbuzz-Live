@@ -14,6 +14,10 @@ public class AppException extends RuntimeException {
         return status;
     }
 
+    public static AppException badRequest(String msg) {
+        return new AppException(HttpStatus.BAD_REQUEST, msg);
+    }
+
     public static AppException unauthorized(String msg) {
         return new AppException(HttpStatus.UNAUTHORIZED, msg);
     }

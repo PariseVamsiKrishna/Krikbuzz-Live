@@ -1,5 +1,7 @@
 package com.krikbuzz.live.match;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.common.AppException;
 import com.krikbuzz.live.match.dto.BallDto;
 import com.krikbuzz.live.match.dto.MatchDto;
@@ -14,15 +16,18 @@ public class MatchService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final ScorecardCalculator scorecardCalculator;
+    private final ObjectMapper objectMapper;
 
     public MatchService(
             MatchRepository matchRepository,
             BallRepository ballRepository,
-            ScorecardCalculator scorecardCalculator
+            ScorecardCalculator scorecardCalculator,
+            ObjectMapper objectMapper
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional(readOnly = true)
@@ -58,15 +63,40 @@ public class MatchService {
         return scorecardCalculator.toBallDtosWithSnapshots(balls, baseline);
     }
 
-    private MatchDto toMatchDto(Match match) {
+    public MatchDto toMatchDto(Match match) {
         int cycle = match.getMatchCycle();
         short innings = match.getCurrentInnings();
         List<Ball> inningsBalls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(match.getId(), cycle, innings);
         Integer target = innings == 2 ? ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1) + 1 : null;
         ScorecardDto sc = scorecardCalculator.calculateScorecard(match, inningsBalls, innings, target);
         return new MatchDto(
-                match.getId(), match.getTeamA(), match.getTeamB(), match.getStatus(),
-                innings, match.getCurrentOver(), match.getLastSeq(), sc, List.of()
+                match.getId(),
+                match.getTeamA(),
+                match.getTeamB(),
+                match.getStatus(),
+                innings,
+                match.getCurrentOver(),
+                match.getLastSeq(),
+                match.getOversPerInnings(),
+                match.resolveBattingTeam(innings),
+                match.resolveBowlingTeam(innings),
+                match.getMode(),
+                match.isSimulatorPaused(),
+                parseSquad(match.getTeamASquad()),
+                parseSquad(match.getTeamBSquad()),
+                match.getTossInfo(),
+                match.getVenue(),
+                sc,
+                List.of()
         );
+    }
+
+    private List<String> parseSquad(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 }

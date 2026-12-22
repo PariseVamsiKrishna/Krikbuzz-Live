@@ -5,10 +5,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface BallRepository extends JpaRepository<Ball, Long> {
 
     List<Ball> findByMatchIdAndSeqGreaterThanOrderBySeqAsc(String matchId, int since);
+
+    Optional<Ball> findByMatchIdAndSeq(String matchId, int seq);
 
     List<Ball> findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(String matchId, int matchCycle, short innings);
 

@@ -1,5 +1,7 @@
 package com.krikbuzz.live.match;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.common.AppException;
 import com.krikbuzz.live.common.events.BallRecordedEvent;
 import com.krikbuzz.live.common.events.InningsCompletedEvent;
@@ -25,7 +27,8 @@ public class BallIngestionService {
     private final ScorecardCalculator scorecardCalculator;
     private final CricketStateMachine stateMachine;
     private final ApplicationEventPublisher eventPublisher;
-    private final int oversPerInnings;
+    private final ObjectMapper objectMapper;
+    private final int defaultOversPerInnings;
 
     public record RecordBallResult(BallDto ball, ScorecardDto scorecard) {}
 
@@ -35,14 +38,16 @@ public class BallIngestionService {
             ScorecardCalculator scorecardCalculator,
             CricketStateMachine stateMachine,
             ApplicationEventPublisher eventPublisher,
-            @Value("${app.simulator.overs-per-innings:${app.match.overs-per-innings:5}}") int oversPerInnings
+            ObjectMapper objectMapper,
+            @Value("${app.simulator.overs-per-innings:${app.match.overs-per-innings:5}}") int defaultOversPerInnings
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
         this.stateMachine = stateMachine;
         this.eventPublisher = eventPublisher;
-        this.oversPerInnings = oversPerInnings;
+        this.objectMapper = objectMapper;
+        this.defaultOversPerInnings = defaultOversPerInnings;
     }
 
     @Transactional
@@ -52,6 +57,7 @@ public class BallIngestionService {
 
         int cycle = match.getMatchCycle();
         short innings = match.getCurrentInnings();
+        int oversPerInnings = match.getOversPerInnings() > 0 ? match.getOversPerInnings() : defaultOversPerInnings;
         List<Ball> existing = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(matchId, cycle, innings);
 
         int legalBefore = 0;
@@ -61,9 +67,24 @@ public class BallIngestionService {
         int overNumber = (legalBefore / 6) + 1;
         int ballInOver = (legalBefore % 6) + 1;
 
-        CricketStateMachine.DeliveryOutcome outcome = stateMachine.resolve(req, innings, overNumber, existing);
+        String battingTeam = match.resolveBattingTeam(innings);
+        boolean battingIsTeamA = battingTeam.equalsIgnoreCase(match.getTeamA());
+        List<String> battingSquad = parseSquad(battingIsTeamA ? match.getTeamASquad() : match.getTeamBSquad());
+        List<String> bowlingSquad = parseSquad(battingIsTeamA ? match.getTeamBSquad() : match.getTeamASquad());
+
+        CricketStateMachine.DeliveryOutcome outcome = stateMachine.resolve(
+                req, innings, overNumber, existing, battingSquad, bowlingSquad);
         boolean isLegal = scorecardCalculator.isLegalDelivery(outcome.extraType());
         int nextSeq = match.getLastSeq() + 1;
+
+        String customCommentary = (req != null && req.commentary() != null && !req.commentary().trim().isEmpty())
+                ? req.commentary().trim()
+                : null;
+        if (customCommentary != null && customCommentary.length() > 300) {
+            customCommentary = customCommentary.substring(0, 300);
+        }
+        boolean shouldGenerateAi = customCommentary == null
+                && (req == null || req.generateAiCommentary() == null || req.generateAiCommentary());
 
         Ball ball = new Ball();
         ball.setMatchId(matchId);
@@ -80,6 +101,7 @@ public class BallIngestionService {
         ball.setWicketType(outcome.wicketType());
         ball.setBatterName(outcome.batterName());
         ball.setBowlerName(outcome.bowlerName());
+        ball.setAiCommentary(customCommentary);
         ball.setCreatedAt(Instant.now());
         ballRepository.save(ball);
 
@@ -95,18 +117,25 @@ public class BallIngestionService {
                 || legalAfter >= oversPerInnings * 6
                 || (innings == 2 && target != null && rawSc.runs() >= target);
 
+        boolean isManual = "MANUAL".equalsIgnoreCase(match.getMode());
         match.setLastSeq(nextSeq);
-        match.setStatus("LIVE");
         if (inningsCompleted) {
             if (innings == 1) {
                 match.setCurrentInnings((short) 2);
                 match.setCurrentOver(1);
+                match.setStatus("LIVE");
+            } else if (isManual) {
+                match.setStatus("COMPLETED");
+                match.setCurrentOver((legalAfter / 6) + (overCompleted ? 0 : 1));
             } else {
+                // Endless demo loop — NEVER reset lastSeq
                 match.setMatchCycle(cycle + 1);
                 match.setCurrentInnings((short) 1);
                 match.setCurrentOver(1);
+                match.setStatus("LIVE");
             }
         } else {
+            match.setStatus("LIVE");
             match.setCurrentOver((legalAfter / 6) + 1);
         }
         match.setUpdatedAt(Instant.now());
@@ -120,23 +149,28 @@ public class BallIngestionService {
                 rawSc.target(), rawSc.batters(), rawSc.bowlers()
         );
 
-        // Published strictly AFTER_COMMIT by BallEventBroadcastListener (zero DB/WS skew)
-        eventPublisher.publishEvent(new BallRecordedEvent(matchId, cycle, nextSeq, ballDto, emittedSc));
+        eventPublisher.publishEvent(new BallRecordedEvent(matchId, cycle, nextSeq, ballDto, emittedSc, shouldGenerateAi));
 
         if (overCompleted) {
             int overRuns = 0;
             for (Ball b : updated) {
-                if (b.getOverNumber() == overNumber) {
-                    overRuns += b.getTotalRuns();
-                }
+                if (b.getOverNumber() == overNumber) overRuns += b.getTotalRuns();
             }
             eventPublisher.publishEvent(new OverCompletedEvent(matchId, cycle, innings, overNumber, overRuns));
         }
-
         if (inningsCompleted) {
             eventPublisher.publishEvent(new InningsCompletedEvent(matchId, cycle, innings));
         }
 
         return new RecordBallResult(ballDto, emittedSc);
+    }
+
+    private List<String> parseSquad(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 }

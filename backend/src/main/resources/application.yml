@@ -62,3 +62,9 @@ app:
     rate-ms: ${SIMULATOR_RATE_MS:3000}
     overs-per-innings: ${SIMULATOR_OVERS_PER_INNINGS:5}
     match-id: ${SIMULATOR_MATCH_ID:demo}
+  llm:
+    provider: ${LLM_PROVIDER:groq}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:llama-3.1-8b-instant}
+    base-url: ${LLM_BASE_URL:}
+    timeout-ms: ${LLM_TIMEOUT_MS:2500}

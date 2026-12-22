@@ -11,7 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
-import { OVERS_PER_INNINGS, TOTAL_LEGAL_BALLS } from "@/lib/mockEngine";
+import { OVERS_PER_INNINGS } from "@/lib/mockEngine";
 import { Ball, MatchData, NavView, OverStat, Scorecard } from "@/types/krikbuzz";
 
 interface OverviewViewProps {
@@ -55,13 +55,15 @@ export function OverviewView({
   const latestThree = balls.slice(0, 3);
   const lastBall = balls[0];
 
+  const oversPerInnings = match?.oversPerInnings ?? OVERS_PER_INNINGS;
+  const totalLegalBalls = oversPerInnings * 6;
   const currentOverRuns = overStats.find((o) => o.over === currentOver)?.runs ?? 0;
-  const projectedScore = legalBalls > 0 ? Math.round((runs * TOTAL_LEGAL_BALLS) / legalBalls) : 0;
+  const projectedScore = legalBalls > 0 ? Math.round((runs * totalLegalBalls) / legalBalls) : 0;
   const runsNeeded = target != null ? Math.max(0, target - runs) : null;
-  const ballsLeft = Math.max(0, TOTAL_LEGAL_BALLS - legalBalls);
+  const ballsLeft = Math.max(0, totalLegalBalls - legalBalls);
 
-  // Build fixed 5-over slots (or more if match exceeds 5) for clean balanced Manhattan chart
-  const slotCount = Math.max(OVERS_PER_INNINGS, overStats.length, currentOver);
+  // Build balanced Manhattan chart slots starting from 5 overs and expanding as overs are bowled
+  const slotCount = Math.max(Math.min(oversPerInnings, 5), overStats.length, currentOver);
   const chartData: OverStat[] = Array.from({ length: slotCount }, (_, idx) => {
     const o = idx + 1;
     return overStats.find((s) => s.over === o) || { over: o, runs: 0, wickets: 0, balls: 0 };
@@ -72,7 +74,7 @@ export function OverviewView({
   const progressPct =
     innings === 2 && target != null && target > 0
       ? Math.min(100, Math.round((runs / target) * 100))
-      : Math.min(100, Math.round((legalBalls / TOTAL_LEGAL_BALLS) * 100));
+      : Math.min(100, Math.round((legalBalls / totalLegalBalls) * 100));
 
   const ringSize = 186;
   const strokeWidth = 18;
@@ -162,7 +164,7 @@ export function OverviewView({
                 {ballsLeft}b left
               </span>
             ) : (
-              <span className="text-[11px] font-medium text-zinc-400">T{OVERS_PER_INNINGS} par</span>
+              <span className="text-[11px] font-medium text-zinc-400">T{oversPerInnings} par</span>
             )}
           </div>
           <div className="mt-2.5 flex items-center gap-1">
@@ -340,7 +342,7 @@ export function OverviewView({
                 <span className="mt-1.5 text-[11px] text-zinc-400">
                   {innings === 2 && target != null
                     ? `Target ${target}`
-                    : `${legalBalls} of ${TOTAL_LEGAL_BALLS} legal balls`}
+                    : `${legalBalls} of ${totalLegalBalls} legal balls`}
                 </span>
               </div>
             </div>

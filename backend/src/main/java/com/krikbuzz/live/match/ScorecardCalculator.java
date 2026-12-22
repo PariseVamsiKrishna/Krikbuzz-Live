@@ -40,8 +40,8 @@ public class ScorecardCalculator {
             Integer target,
             int currentOver
     ) {
-        String battingTeam = innings == 1 ? match.getTeamA() : match.getTeamB();
-        String bowlingTeam = innings == 1 ? match.getTeamB() : match.getTeamA();
+        String battingTeam = match.resolveBattingTeam(innings);
+        String bowlingTeam = match.resolveBowlingTeam(innings);
 
         int totalRuns = 0;
         int wickets = 0;
