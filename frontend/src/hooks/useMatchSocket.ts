@@ -36,6 +36,7 @@ interface UseMatchSocketOptions {
 
 export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptions) {
   const [matches, setMatches] = useState<MatchData[]>([]);
+  const [adminMatches, setAdminMatches] = useState<MatchData[]>([]);
   const [match, setMatch] = useState<MatchData | null>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
@@ -151,7 +152,14 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   }, []);
 
   const syncMockMatches = useCallback(() => {
-    setMatches(Array.from(mockEnginesRef.current.values()).map(buildMatchSnapshot));
+    const all = Array.from(mockEnginesRef.current.values()).map(buildMatchSnapshot);
+    setMatches(all);
+    setAdminMatches(
+      all.filter((m) => {
+        const st = (m.status || "").toUpperCase();
+        return st === "UPCOMING" || st === "LIVE";
+      })
+    );
   }, []);
 
   const applyMockTick = useCallback(
@@ -479,6 +487,27 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId]);
 
+  const refreshAdminMatches = useCallback(
+    async (adminToken: string | null) => {
+      if (isMockMode) {
+        seedDefaultMockEngines(mockEnginesRef.current);
+        syncMockMatches();
+        return;
+      }
+      if (!adminToken) {
+        setAdminMatches([]);
+        return;
+      }
+      try {
+        const res = await api.getAdminMatches(adminToken);
+        setAdminMatches(res.matches || []);
+      } catch {
+        // ignore unauthorized/network errors
+      }
+    },
+    [isMockMode, syncMockMatches]
+  );
+
   const refreshMyPredictions = useCallback(
     async (token: string | null) => {
       if (!matchId) {
@@ -611,6 +640,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       }
       const res = await api.createMatch(payload, token);
       setMatches((prev) => [res.match, ...prev.filter((m) => m.id !== res.match.id)]);
+      setAdminMatches((prev) => [res.match, ...prev.filter((m) => m.id !== res.match.id)]);
       return res.match;
     },
     [isMockMode, syncMockMatches]
@@ -632,6 +662,12 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         if (payload.tossInfo !== undefined) engine.tossInfo = payload.tossInfo;
         if (payload.venue !== undefined) engine.venue = payload.venue;
         if (payload.mode !== undefined) engine.mode = payload.mode;
+        if (payload.battingFirst) {
+          engine.battingFirstTeam =
+            payload.battingFirst.toLowerCase() === engine.teamB.toLowerCase()
+              ? engine.teamB
+              : engine.teamA;
+        }
         const snap = buildMatchSnapshot(engine);
         if (targetId === matchId) setMatch(snap);
         syncMockMatches();
@@ -643,6 +679,14 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       const res = await api.updateMatch(targetId, payload, token);
       if (targetId === matchId) setMatch(res.match);
       setMatches((prev) => prev.map((m) => (m.id === targetId ? res.match : m)));
+      setAdminMatches((prev) => {
+        const st = (res.match.status || "").toUpperCase();
+        if (st === "UPCOMING" || st === "LIVE") {
+          const exists = prev.some((m) => m.id === targetId);
+          return exists ? prev.map((m) => (m.id === targetId ? res.match : m)) : [res.match, ...prev];
+        }
+        return prev.filter((m) => m.id !== targetId);
+      });
       return res.match;
     },
     [isMockMode, matchId, syncMockMatches]
@@ -710,6 +754,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
 
   return {
     matches,
+    adminMatches,
     match,
     scorecard,
     balls,
@@ -724,6 +769,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     retry: bootstrap,
     submitPrediction,
     refreshMyPredictions,
+    refreshAdminMatches,
     askMatch,
     simulateNextBall,
     createMatch,

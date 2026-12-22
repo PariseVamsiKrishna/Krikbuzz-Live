@@ -188,6 +188,7 @@ function AuthenticatedMatchCentre({
 
   const {
     matches,
+    adminMatches,
     match,
     scorecard,
     balls,
@@ -202,6 +203,7 @@ function AuthenticatedMatchCentre({
     retry,
     submitPrediction,
     refreshMyPredictions,
+    refreshAdminMatches,
     askMatch,
     simulateNextBall,
     createMatch,
@@ -218,6 +220,12 @@ function AuthenticatedMatchCentre({
   useEffect(() => {
     refreshMyPredictions(token);
   }, [token, refreshMyPredictions, match?.currentOver]);
+
+  useEffect(() => {
+    if (activeView === "admin" && user.role === "admin") {
+      refreshAdminMatches(token);
+    }
+  }, [activeView, user.role, token, refreshAdminMatches]);
 
   function openMatch(id: string) {
     setSelectedMatchId(id);
@@ -511,6 +519,11 @@ function AuthenticatedMatchCentre({
                             Target {scorecard.target}
                           </span>
                         )}
+                        {match?.status === "COMPLETED" && match.result && (
+                          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                            {match.result}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -588,11 +601,14 @@ function AuthenticatedMatchCentre({
                 <AdminStudioView
                   user={user}
                   token={token}
-                  matches={matches}
+                  matches={adminMatches.filter((m) => {
+                    const st = (m.status || "").toUpperCase();
+                    return st === "UPCOMING" || st === "LIVE";
+                  })}
                   activeMatch={match}
                   scorecard={scorecard}
                   balls={balls}
-                  onSelectMatch={openMatch}
+                  onSelectMatch={setSelectedMatchId}
                   onCreateMatch={createMatch}
                   onUpdateMatch={updateMatch}
                   onPostBall={postBall}

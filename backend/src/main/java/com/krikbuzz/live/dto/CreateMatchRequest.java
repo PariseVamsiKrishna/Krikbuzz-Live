@@ -1,6 +1,8 @@
 package com.krikbuzz.live.dto;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 public record CreateMatchRequest(
         String id,
@@ -13,5 +15,8 @@ public record CreateMatchRequest(
         String mode,
         String status,
         List<String> teamASquad,
-        List<String> teamBSquad
+        List<String> teamBSquad,
+        Map<String, String> teamARoles,
+        Map<String, String> teamBRoles,
+        Instant scheduledAt
 ) {}

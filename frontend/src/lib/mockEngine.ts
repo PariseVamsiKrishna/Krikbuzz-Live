@@ -2,11 +2,11 @@ import {
   Ball,
   BatterStat,
   BowlerStat,
-  ChatMessage,
   CreateMatchPayload,
   InningsSummary,
   LeaderboardEntry,
   MatchData,
+  PlayerRole,
   Prediction,
   Scorecard,
   SimulateBallPayload,
@@ -36,9 +36,6 @@ const TEAM_B_BATTERS = [
 ];
 const TEAM_A_BOWLERS = ["J. Bumrah", "M. Shami", "M. Siraj", "H. Pandya", "R. Jadeja"];
 const TEAM_B_BOWLERS = ["M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "G. Maxwell"];
-
-const PROFANITY_RE =
-  /\b(fuck|shit|bitch|asshole|bastard|slur|idiot|moron|stfu|spam|scam)\b/i;
 
 const OUT_OF_SCOPE_RE =
   /\b(weather|rain|temperature|forecast|humidity|wind|pitch report|age|birthday|salary|career|who will win|odds|tomorrow|stadium capacity)\b/i;
@@ -152,8 +149,25 @@ function buildScorecard(
     if (b.runsBatter === 4) bat.fours += 1;
     if (b.runsBatter === 6) bat.sixes += 1;
     if (b.isWicket) {
-      bat.out = true;
-      bat.wicketType = b.wicketType;
+      const outName = b.playerOut || b.batterName;
+      if (outName === b.batterName) {
+        bat.out = true;
+        bat.wicketType = b.wicketType;
+      } else {
+        const outBat = batters.get(outName) || {
+          name: outName,
+          runs: 0,
+          balls: 0,
+          fours: 0,
+          sixes: 0,
+          strikeRate: 0,
+          out: false,
+          wicketType: null,
+        };
+        outBat.out = true;
+        outBat.wicketType = b.wicketType;
+        batters.set(outName, outBat);
+      }
     }
     bat.strikeRate = bat.balls > 0 ? round2((bat.runs * 100) / bat.balls) : 0;
     batters.set(b.batterName, bat);
@@ -203,6 +217,9 @@ export interface MockEngineState {
   tossInfo: string | null;
   teamASquad: string[];
   teamBSquad: string[];
+  teamARoles?: Record<string, PlayerRole>;
+  teamBRoles?: Record<string, PlayerRole>;
+  scheduledAt?: string | null;
   customSquads?: boolean;
   innings: number;
   seq: number;
@@ -210,10 +227,8 @@ export interface MockEngineState {
   inningsBalls: Ball[];
   allBalls: Ball[];
   summaries: InningsSummary[];
-  chat: ChatMessage[];
   leaderboard: LeaderboardEntry[];
   predictions: Prediction[];
-  nextChatId: number;
   nextPredId: number;
 }
 
@@ -271,6 +286,9 @@ export function createInitialMockState(
       tossInfo: custom.tossInfo?.trim() || null,
       teamASquad: custom.teamASquad?.length ? [...custom.teamASquad] : [],
       teamBSquad: custom.teamBSquad?.length ? [...custom.teamBSquad] : [],
+      teamARoles: custom.teamARoles ? { ...custom.teamARoles } : {},
+      teamBRoles: custom.teamBRoles ? { ...custom.teamBRoles } : {},
+      scheduledAt: custom.scheduledAt || null,
       customSquads: true,
       innings: 1,
       seq: 0,
@@ -278,10 +296,8 @@ export function createInitialMockState(
       inningsBalls: [],
       allBalls: [],
       summaries: [],
-      chat: [],
       leaderboard: [],
       predictions: [],
-      nextChatId: 1,
       nextPredId: 1,
     };
   }
@@ -305,40 +321,6 @@ export function createInitialMockState(
     inningsBalls: [],
     allBalls: [],
     summaries: [],
-    chat: [
-      {
-        id: 1,
-        matchId,
-        userId: "u-rohit",
-        userName: "Aarav M.",
-        text: "What an electric powerplay start by India! 🔥",
-        createdAt: new Date(Date.now() - 180_000).toISOString(),
-      },
-      {
-        id: 2,
-        matchId,
-        userId: "u-starc",
-        userName: "Priya K.",
-        text: "Starc hit back hard in that second over, huge wicket.",
-        createdAt: new Date(Date.now() - 120_000).toISOString(),
-      },
-      {
-        id: 3,
-        matchId,
-        userId: "u-kohli",
-        userName: "Kabir S.",
-        text: "Over 3 went for 17! Anyone else locking 11+ for Over 5?",
-        createdAt: new Date(Date.now() - 60_000).toISOString(),
-      },
-      {
-        id: 4,
-        matchId,
-        userId: "u-dev",
-        userName: "Meera R.",
-        text: "That six off Zampa cleared the roof cleanly!",
-        createdAt: new Date(Date.now() - 25_000).toISOString(),
-      },
-    ],
     leaderboard: [
       {
         rank: 1,
@@ -374,7 +356,6 @@ export function createInitialMockState(
       },
     ],
     predictions: [],
-    nextChatId: 5,
     nextPredId: 1,
   };
 
@@ -472,6 +453,8 @@ export function stepMockDelivery(
     isWicket: outcome.isWicket,
     wicketType: outcome.wicketType,
     batterName,
+    nonStriker: forced?.nonStriker || null,
+    playerOut: outcome.isWicket ? forced?.playerOut || batterName : null,
     bowlerName,
     scorecard: {
       runs: totalRunsAfter,
@@ -582,9 +565,11 @@ export function stepMockDelivery(
   }
 
   const nextOver = inningsCompleted && state.status !== "COMPLETED" ? 1 : Math.floor(legalAfter / 6) + 1;
-  const emittedScorecard = inningsCompleted
-    ? scBeforeReset
-    : buildScorecard(state, state.innings, state.inningsBalls, nextOver, state.target);
+  // Switch emitted scorecard immediately when starting Innings 2 (or looping demo), keeping the completed innings score on the ball itself
+  const emittedScorecard =
+    inningsCompleted && state.status === "COMPLETED"
+      ? scBeforeReset
+      : buildScorecard(state, state.innings, state.inningsBalls, nextOver, state.target);
   const { battingTeam, bowlingTeam } = inningsTeams(state, state.innings);
 
   const match: MatchData = {
@@ -602,8 +587,12 @@ export function stepMockDelivery(
     simulatorPaused: state.simulatorPaused,
     teamASquad: state.teamASquad,
     teamBSquad: state.teamBSquad,
+    teamARoles: state.teamARoles || {},
+    teamBRoles: state.teamBRoles || {},
+    scheduledAt: state.scheduledAt || null,
     tossInfo: state.tossInfo,
     venue: state.venue,
+    result: computeMockResult(state, emittedScorecard),
     scorecard: emittedScorecard,
     inningsSummaries: state.summaries,
   };
@@ -618,10 +607,31 @@ export function stepMockDelivery(
   };
 }
 
+function computeMockResult(state: MockEngineState, sc: Scorecard): string | null {
+  if (state.status.toUpperCase() !== "COMPLETED") return null;
+  const team1 = state.battingFirstTeam;
+  const team2 = team1.toLowerCase() === state.teamA.toLowerCase() ? state.teamB : state.teamA;
+  if (state.innings < 2 || state.target == null) {
+    return sc.runs > 0 ? `${team1} posted ${sc.runs} runs (Match ended)` : "Match completed";
+  }
+  const inn1Runs = state.target - 1;
+  const inn2Runs = sc.runs;
+  if (inn1Runs > inn2Runs) {
+    const diff = inn1Runs - inn2Runs;
+    return `${team1} won by ${diff} ${diff === 1 ? "run" : "runs"}`;
+  }
+  if (inn2Runs > inn1Runs) {
+    const wicketsLeft = Math.max(0, 10 - sc.wickets);
+    return `${team2} won by ${wicketsLeft} ${wicketsLeft === 1 ? "wicket" : "wickets"}`;
+  }
+  return "Match tied";
+}
+
 export function buildMatchSnapshot(state: MockEngineState): MatchData {
   const legalBalls = state.inningsBalls.filter((b) => b.isLegal).length;
   const currentOver = Math.floor(legalBalls / 6) + 1;
   const { battingTeam, bowlingTeam } = inningsTeams(state, state.innings);
+  const scorecard = buildScorecard(state, state.innings, state.inningsBalls, currentOver, state.target);
   return {
     id: state.matchId,
     teamA: state.teamA,
@@ -637,18 +647,15 @@ export function buildMatchSnapshot(state: MockEngineState): MatchData {
     simulatorPaused: state.simulatorPaused,
     teamASquad: state.teamASquad,
     teamBSquad: state.teamBSquad,
+    teamARoles: state.teamARoles || {},
+    teamBRoles: state.teamBRoles || {},
+    scheduledAt: state.scheduledAt || null,
     tossInfo: state.tossInfo,
     venue: state.venue,
-    scorecard: buildScorecard(state, state.innings, state.inningsBalls, currentOver, state.target),
+    result: computeMockResult(state, scorecard),
+    scorecard,
     inningsSummaries: state.summaries,
   };
-}
-
-export function checkMockModeration(text: string): { allowed: boolean; reason: string } {
-  if (PROFANITY_RE.test(text)) {
-    return { allowed: false, reason: "Contains abusive or prohibited language" };
-  }
-  return { allowed: true, reason: "Approved" };
 }
 
 export function answerMockQuestion(state: MockEngineState, question: string): string {
@@ -713,6 +720,14 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
     liveDemo.teamB = "Australia";
     liveDemo.battingFirstTeam = "India";
     liveDemo.tossInfo = "India won the toss and elected to bat";
+    liveDemo.teamARoles = {
+      "R. Sharma": "BATTER", "V. Kohli": "BATTER", "S. Yadav": "BATTER", "K. Rahul": "BATTER",
+      "R. Pant": "BATTER", "S. Gill": "BATTER", "H. Pandya": "ALL_ROUNDER", "R. Jadeja": "ALL_ROUNDER",
+    };
+    liveDemo.teamBRoles = {
+      "M. Starc": "BOWLER", "P. Cummins": "BOWLER", "J. Hazlewood": "BOWLER",
+      "A. Zampa": "BOWLER", "G. Maxwell": "ALL_ROUNDER",
+    };
     map.set("demo", liveDemo);
   }
   if (!map.has("eng-vs-nz")) {
@@ -736,6 +751,16 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
           "D. Conway", "F. Allen", "K. Williamson", "R. Ravindra", "D. Mitchell",
           "G. Phillips", "M. Santner", "T. Southee", "T. Boult", "L. Ferguson", "M. Henry",
         ],
+        teamARoles: {
+          "J. Buttler": "BATTER", "P. Salt": "BATTER", "W. Jacks": "ALL_ROUNDER", "J. Root": "BATTER",
+          "H. Brook": "BATTER", "L. Livingstone": "ALL_ROUNDER", "M. Ali": "ALL_ROUNDER",
+          "S. Curran": "ALL_ROUNDER", "J. Archer": "BOWLER", "A. Rashid": "BOWLER", "M. Wood": "BOWLER",
+        },
+        teamBRoles: {
+          "D. Conway": "BATTER", "F. Allen": "BATTER", "K. Williamson": "BATTER", "R. Ravindra": "ALL_ROUNDER",
+          "D. Mitchell": "ALL_ROUNDER", "G. Phillips": "ALL_ROUNDER", "M. Santner": "ALL_ROUNDER",
+          "T. Southee": "BOWLER", "T. Boult": "BOWLER", "L. Ferguson": "BOWLER", "M. Henry": "BOWLER",
+        },
       })
     );
   }
@@ -745,7 +770,7 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
       teamA: "South Africa",
       teamB: "Pakistan",
       battingFirst: "South Africa",
-      oversPerInnings: 5,
+      oversPerInnings: 1,
       venue: "Wanderers, Johannesburg",
       tossInfo: "South Africa won the toss and opted to bat",
       mode: "MANUAL",
@@ -758,14 +783,32 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
         "M. Rizwan", "B. Azam", "F. Zaman", "U. Khan", "I. Ahmed",
         "S. Khan", "I. Wasim", "S. Afridi", "N. Shah", "H. Rauf", "A. Ahmed",
       ],
+      teamARoles: {
+        "Q. de Kock": "BATTER", "R. Hendricks": "BATTER", "A. Markram": "ALL_ROUNDER", "H. Klaasen": "BATTER",
+        "D. Miller": "BATTER", "T. Stubbs": "BATTER", "M. Jansen": "ALL_ROUNDER",
+        "K. Maharaj": "BOWLER", "K. Rabada": "BOWLER", "A. Nortje": "BOWLER", "T. Shamsi": "BOWLER",
+      },
+      teamBRoles: {
+        "M. Rizwan": "BATTER", "B. Azam": "BATTER", "F. Zaman": "BATTER", "U. Khan": "BATTER",
+        "I. Ahmed": "ALL_ROUNDER", "S. Khan": "ALL_ROUNDER", "I. Wasim": "ALL_ROUNDER",
+        "S. Afridi": "BOWLER", "N. Shah": "BOWLER", "H. Rauf": "BOWLER", "A. Ahmed": "BOWLER",
+      },
     });
     const scripted: SimulateBallPayload[] = [
-      { runsBatter: 4, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
-      { runsBatter: 6, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
-      { runsBatter: 1, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
-      { runsBatter: 0, extraType: "NONE", isWicket: true, wicketType: "BOWLED", batterName: "R. Hendricks", bowlerName: "N. Shah" },
-      { runsBatter: 4, extraType: "NONE", batterName: "A. Markram", bowlerName: "N. Shah" },
-      { runsBatter: 6, extraType: "NONE", batterName: "A. Markram", bowlerName: "H. Rauf" },
+      // Innings 1: South Africa 21/1 (1.0 ov)
+      { runsBatter: 4, extraType: "NONE", batterName: "Q. de Kock", nonStriker: "R. Hendricks", bowlerName: "S. Afridi" },
+      { runsBatter: 6, extraType: "NONE", batterName: "Q. de Kock", nonStriker: "R. Hendricks", bowlerName: "S. Afridi" },
+      { runsBatter: 1, extraType: "NONE", batterName: "Q. de Kock", nonStriker: "R. Hendricks", bowlerName: "S. Afridi" },
+      { runsBatter: 0, extraType: "NONE", isWicket: true, wicketType: "BOWLED", batterName: "R. Hendricks", nonStriker: "Q. de Kock", playerOut: "R. Hendricks", bowlerName: "S. Afridi" },
+      { runsBatter: 4, extraType: "NONE", batterName: "A. Markram", nonStriker: "Q. de Kock", bowlerName: "S. Afridi" },
+      { runsBatter: 6, extraType: "NONE", batterName: "A. Markram", nonStriker: "Q. de Kock", bowlerName: "S. Afridi" },
+      // Innings 2: Pakistan 15/1 (1.0 ov) => South Africa won by 6 runs
+      { runsBatter: 2, extraType: "NONE", batterName: "M. Rizwan", nonStriker: "B. Azam", bowlerName: "K. Rabada" },
+      { runsBatter: 4, extraType: "NONE", batterName: "M. Rizwan", nonStriker: "B. Azam", bowlerName: "K. Rabada" },
+      { runsBatter: 1, extraType: "NONE", batterName: "M. Rizwan", nonStriker: "B. Azam", bowlerName: "K. Rabada" },
+      { runsBatter: 0, extraType: "NONE", isWicket: true, wicketType: "CAUGHT", batterName: "B. Azam", nonStriker: "M. Rizwan", playerOut: "B. Azam", bowlerName: "K. Rabada" },
+      { runsBatter: 4, extraType: "NONE", batterName: "F. Zaman", nonStriker: "M. Rizwan", bowlerName: "K. Rabada" },
+      { runsBatter: 4, extraType: "NONE", batterName: "F. Zaman", nonStriker: "M. Rizwan", bowlerName: "K. Rabada" },
     ];
     for (const ball of scripted) {
       stepMockDelivery(done, ball, false);

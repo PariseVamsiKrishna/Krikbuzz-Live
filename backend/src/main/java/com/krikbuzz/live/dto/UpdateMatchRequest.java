@@ -5,5 +5,6 @@ public record UpdateMatchRequest(
         Boolean simulatorPaused,
         String tossInfo,
         String venue,
-        String mode
+        String mode,
+        String battingFirst
 ) {}

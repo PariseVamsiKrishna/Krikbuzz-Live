@@ -16,6 +16,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -28,6 +29,11 @@ public class AdminMatchController {
     public AdminMatchController(AdminMatchService adminMatchService, BallIngestionService ballIngestionService) {
         this.adminMatchService = adminMatchService;
         this.ballIngestionService = ballIngestionService;
+    }
+
+    @GetMapping
+    public Map<String, List<MatchDto>> listActiveMatches() {
+        return Map.of("matches", adminMatchService.getActiveMatches());
     }
 
     @PostMapping

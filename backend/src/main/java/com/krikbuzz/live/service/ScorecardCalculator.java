@@ -63,8 +63,12 @@ public class ScorecardCalculator {
             if (b.getRunsBatter() == 4) ba.fours++;
             else if (b.getRunsBatter() == 6) ba.sixes++;
             if (b.isWicket()) {
-                ba.out = true;
-                ba.wicketType = b.getWicketType();
+                String outName = (b.getPlayerOut() != null && !b.getPlayerOut().isBlank())
+                        ? b.getPlayerOut()
+                        : b.getBatterName();
+                BatterAccum outBatter = batters.computeIfAbsent(outName, BatterAccum::new);
+                outBatter.out = true;
+                outBatter.wicketType = b.getWicketType();
             }
 
             BowlerAccum bo = bowlers.computeIfAbsent(b.getBowlerName(), BowlerAccum::new);

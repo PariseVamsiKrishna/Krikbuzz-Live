@@ -133,6 +133,9 @@ export const api = {
       token
     ),
 
+  getAdminMatches: (token: string) =>
+    request<{ matches: MatchData[] }>("/api/admin/matches", {}, token),
+
   updateMatch: (matchId: string, payload: UpdateMatchPayload, token: string) =>
     request<{ match: MatchData }>(
       `/api/admin/matches/${encodeURIComponent(matchId)}`,

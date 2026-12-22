@@ -47,6 +47,11 @@ public class AdminMatchService {
         this.objectMapper = objectMapper;
     }
 
+    @Transactional(readOnly = true)
+    public List<MatchDto> getActiveMatches() {
+        return matchService.getMatchesByStatuses(List.of("UPCOMING", "LIVE"));
+    }
+
     @Transactional
     public MatchDto createMatch(CreateMatchRequest req, AuthPrincipal principal) {
         if (req == null || isBlank(req.teamA()) || isBlank(req.teamB())) {
@@ -101,6 +106,9 @@ public class AdminMatchService {
         match.setSimulatorPaused("MANUAL".equals(mode));
         match.setTeamASquad(serializeSquad(req.teamASquad()));
         match.setTeamBSquad(serializeSquad(req.teamBSquad()));
+        match.setTeamARoles(serializeRoles(req.teamARoles()));
+        match.setTeamBRoles(serializeRoles(req.teamBRoles()));
+        match.setScheduledAt(req.scheduledAt());
         match.setTossInfo(trimOrNull(req.tossInfo(), 160));
         match.setVenue(trimOrNull(req.venue(), 120));
         match.setCreatedBy(principal != null ? principal.userId() : null);
@@ -138,6 +146,15 @@ public class AdminMatchService {
                     throw AppException.badRequest("mode must be MANUAL or SIMULATED");
                 }
                 match.setMode(mode);
+            }
+            if (!isBlank(req.battingFirst())) {
+                if (match.getLastSeq() > 0) {
+                    throw AppException.conflict("Cannot change batting order after balls have been recorded");
+                }
+                String bf = req.battingFirst().trim().equalsIgnoreCase(match.getTeamB())
+                        ? match.getTeamB() : match.getTeamA();
+                match.setBattingTeam(bf);
+                match.setBowlingTeam(bf.equals(match.getTeamA()) ? match.getTeamB() : match.getTeamA());
             }
         }
         match.setUpdatedAt(Instant.now());
@@ -180,6 +197,23 @@ public class AdminMatchService {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
+        if (cleaned.isEmpty()) return null;
+        try {
+            return objectMapper.writeValueAsString(cleaned);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String serializeRoles(Map<String, String> roles) {
+        if (roles == null || roles.isEmpty()) return null;
+        Map<String, String> cleaned = new LinkedHashMap<>();
+        Set<String> validRoles = Set.of("BATTER", "BOWLER", "ALL_ROUNDER");
+        for (Map.Entry<String, String> entry : roles.entrySet()) {
+            if (isBlank(entry.getKey()) || isBlank(entry.getValue())) continue;
+            String role = entry.getValue().trim().toUpperCase(Locale.ROOT);
+            cleaned.put(entry.getKey().trim(), validRoles.contains(role) ? role : "BATTER");
+        }
         if (cleaned.isEmpty()) return null;
         try {
             return objectMapper.writeValueAsString(cleaned);

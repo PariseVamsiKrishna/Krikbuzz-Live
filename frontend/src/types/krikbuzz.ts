@@ -66,6 +66,8 @@ export interface Ball {
   isWicket: boolean;
   wicketType: string | null;
   batterName: string;
+  nonStriker?: string | null;
+  playerOut?: string | null;
   bowlerName: string;
   aiCommentary: string | null;
   scorecard: BallScorecardSnapshot;
@@ -77,6 +79,8 @@ export interface InningsSummary {
   highlights: string[];
   createdAt?: string;
 }
+
+export type PlayerRole = "BATTER" | "BOWLER" | "ALL_ROUNDER";
 
 export interface MatchData {
   id: string;
@@ -93,8 +97,12 @@ export interface MatchData {
   simulatorPaused?: boolean;
   teamASquad?: string[];
   teamBSquad?: string[];
+  teamARoles?: Record<string, PlayerRole>;
+  teamBRoles?: Record<string, PlayerRole>;
+  scheduledAt?: string | null;
   tossInfo?: string | null;
   venue?: string | null;
+  result?: string | null;
   scorecard: Scorecard;
   inningsSummaries: InningsSummary[];
 }
@@ -111,6 +119,9 @@ export interface CreateMatchPayload {
   status?: "LIVE" | "UPCOMING";
   teamASquad?: string[];
   teamBSquad?: string[];
+  teamARoles?: Record<string, PlayerRole>;
+  teamBRoles?: Record<string, PlayerRole>;
+  scheduledAt?: string;
 }
 
 export interface UpdateMatchPayload {
@@ -119,6 +130,7 @@ export interface UpdateMatchPayload {
   tossInfo?: string;
   venue?: string;
   mode?: "MANUAL" | "SIMULATED";
+  battingFirst?: string;
 }
 
 export interface SimulateBallPayload {
@@ -128,6 +140,8 @@ export interface SimulateBallPayload {
   isWicket?: boolean;
   wicketType?: string | null;
   batterName?: string;
+  nonStriker?: string;
+  playerOut?: string | null;
   bowlerName?: string;
   commentary?: string;
   generateAiCommentary?: boolean;
@@ -150,15 +164,6 @@ export interface LeaderboardEntry {
   points: number;
   correctPredictions: number;
   totalPredictions: number;
-}
-
-export interface ChatMessage {
-  id: number;
-  matchId: string;
-  userId: string;
-  userName: string;
-  text: string;
-  createdAt: string;
 }
 
 export type ConnectionState = "live" | "mock" | "reconnecting" | "offline";

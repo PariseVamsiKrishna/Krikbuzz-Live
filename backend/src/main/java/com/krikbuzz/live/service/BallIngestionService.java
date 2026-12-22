@@ -104,6 +104,15 @@ public class BallIngestionService {
         ball.setWicket(outcome.isWicket());
         ball.setWicketType(outcome.wicketType());
         ball.setBatterName(outcome.batterName());
+        if (req != null && req.nonStriker() != null && !req.nonStriker().trim().isEmpty()) {
+            ball.setNonStriker(req.nonStriker().trim());
+        }
+        if (outcome.isWicket()) {
+            String outPlayer = (req != null && req.playerOut() != null && !req.playerOut().trim().isEmpty())
+                    ? req.playerOut().trim()
+                    : outcome.batterName();
+            ball.setPlayerOut(outPlayer);
+        }
         ball.setBowlerName(outcome.bowlerName());
         ball.setAiCommentary(customCommentary);
         ball.setCreatedAt(Instant.now());
@@ -147,11 +156,19 @@ public class BallIngestionService {
 
         BallDto ballDto = scorecardCalculator.toBallDto(
                 ball, new BallScorecardSnapshot(rawSc.runs(), rawSc.wickets(), rawSc.overs(), rawSc.runRate()));
-        ScorecardDto emittedSc = new ScorecardDto(
-                rawSc.innings(), rawSc.battingTeam(), rawSc.bowlingTeam(), rawSc.runs(), rawSc.wickets(),
-                rawSc.legalBalls(), rawSc.overs(), rawSc.runRate(), match.getCurrentOver(),
-                rawSc.target(), rawSc.batters(), rawSc.bowlers()
-        );
+        ScorecardDto emittedSc;
+        if (inningsCompleted && (innings == 1 || !isManual)) {
+            // Emit the fresh next-innings scorecard so clients advance cleanly instead of sticking on the finished innings
+            int nextInnings = match.getCurrentInnings();
+            Integer nextTarget = nextInnings == 2 ? rawSc.runs() + 1 : null;
+            emittedSc = scorecardCalculator.calculateScorecard(match, List.of(), nextInnings, nextTarget, 1);
+        } else {
+            emittedSc = new ScorecardDto(
+                    rawSc.innings(), rawSc.battingTeam(), rawSc.bowlingTeam(), rawSc.runs(), rawSc.wickets(),
+                    rawSc.legalBalls(), rawSc.overs(), rawSc.runRate(), match.getCurrentOver(),
+                    rawSc.target(), rawSc.batters(), rawSc.bowlers()
+            );
+        }
 
         eventPublisher.publishEvent(new BallRecordedEvent(matchId, cycle, nextSeq, ballDto, emittedSc, shouldGenerateAi));
 

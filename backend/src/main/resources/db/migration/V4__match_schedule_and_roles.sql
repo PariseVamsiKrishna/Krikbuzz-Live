@@ -1,0 +1,3 @@
+ALTER TABLE matches ADD COLUMN scheduled_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE matches ADD COLUMN team_a_roles TEXT;
+ALTER TABLE matches ADD COLUMN team_b_roles TEXT;

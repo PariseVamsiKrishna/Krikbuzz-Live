@@ -127,7 +127,19 @@ export function MatchesBoardView({ matches, loading, onSelectMatch }: MatchesBoa
                         </div>
                       ) : (
                         <p className="mt-2.5 text-xs font-medium text-amber-200/80">
-                          {m.tossInfo || "Starting soon"}
+                          {m.scheduledAt
+                            ? `Starts ${new Date(m.scheduledAt).toLocaleString(undefined, {
+                                dateStyle: "medium",
+                                timeStyle: "short",
+                              })}`
+                            : m.tossInfo || "Starting soon"}
+                        </p>
+                      )}
+
+                      {section.key === "COMPLETED" && m.result && (
+                        <p className="mt-2 inline-flex w-fit items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          {m.result}
                         </p>
                       )}
 

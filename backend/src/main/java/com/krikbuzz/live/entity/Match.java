@@ -57,6 +57,15 @@ public class Match {
     @Column(name = "team_b_squad", columnDefinition = "TEXT")
     private String teamBSquad;
 
+    @Column(name = "team_a_roles", columnDefinition = "TEXT")
+    private String teamARoles;
+
+    @Column(name = "team_b_roles", columnDefinition = "TEXT")
+    private String teamBRoles;
+
+    @Column(name = "scheduled_at")
+    private Instant scheduledAt;
+
     @Column(name = "toss_info", length = 160)
     private String tossInfo;
 
@@ -113,6 +122,12 @@ public class Match {
     public void setTeamASquad(String teamASquad) { this.teamASquad = teamASquad; }
     public String getTeamBSquad() { return teamBSquad; }
     public void setTeamBSquad(String teamBSquad) { this.teamBSquad = teamBSquad; }
+    public String getTeamARoles() { return teamARoles; }
+    public void setTeamARoles(String teamARoles) { this.teamARoles = teamARoles; }
+    public String getTeamBRoles() { return teamBRoles; }
+    public void setTeamBRoles(String teamBRoles) { this.teamBRoles = teamBRoles; }
+    public Instant getScheduledAt() { return scheduledAt; }
+    public void setScheduledAt(Instant scheduledAt) { this.scheduledAt = scheduledAt; }
     public String getTossInfo() { return tossInfo; }
     public void setTossInfo(String tossInfo) { this.tossInfo = tossInfo; }
     public String getVenue() { return venue; }

@@ -3,7 +3,6 @@ package com.krikbuzz.live.controller;
 import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.MatchDto;
 import com.krikbuzz.live.dto.SimulateBallRequest;
-import com.krikbuzz.live.entity.Ball;
 import com.krikbuzz.live.service.BallIngestionService;
 import com.krikbuzz.live.service.MatchService;
 import org.springframework.http.HttpStatus;

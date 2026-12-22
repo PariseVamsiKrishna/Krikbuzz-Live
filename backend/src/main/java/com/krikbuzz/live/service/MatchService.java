@@ -41,6 +41,12 @@ public class MatchService {
     }
 
     @Transactional(readOnly = true)
+    public List<MatchDto> getMatchesByStatuses(List<String> statuses) {
+        List<String> normalized = statuses.stream().map(s -> s.toUpperCase(Locale.ROOT)).toList();
+        return matchRepository.findByStatuses(normalized).stream().map(this::toMatchDto).toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<BallDto> getBallsSince(String matchId, int since) {
         if (!matchRepository.existsById(matchId)) {
             throw AppException.notFound("Match not found: " + matchId);
@@ -89,12 +95,42 @@ public class MatchService {
                 match.isSimulatorPaused(),
                 parseSquad(match.getTeamASquad()),
                 parseSquad(match.getTeamBSquad()),
+                parseRoles(match.getTeamARoles()),
+                parseRoles(match.getTeamBRoles()),
+                match.getScheduledAt(),
                 match.getTossInfo(),
                 match.getVenue(),
                 sc,
                 List.of(),
-                new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate())
+                new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()),
+                computeResult(match, cycle)
         );
+    }
+
+    private String computeResult(Match match, int cycle) {
+        if (!"COMPLETED".equalsIgnoreCase(match.getStatus())) return null;
+        String team1 = match.resolveBattingTeam(1);
+        String team2 = match.resolveBattingTeam(2);
+        int inn1Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1);
+        List<Ball> inn2Balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(match.getId(), cycle, (short) 2);
+        if (inn2Balls.isEmpty()) {
+            return inn1Runs > 0 ? team1 + " posted " + inn1Runs + " runs (Match ended)" : "Match completed";
+        }
+        int inn2Runs = 0;
+        int inn2Wickets = 0;
+        for (Ball b : inn2Balls) {
+            inn2Runs += b.getTotalRuns();
+            if (b.isWicket()) inn2Wickets++;
+        }
+        if (inn1Runs > inn2Runs) {
+            int diff = inn1Runs - inn2Runs;
+            return team1 + " won by " + diff + (diff == 1 ? " run" : " runs");
+        }
+        if (inn2Runs > inn1Runs) {
+            int wicketsLeft = Math.max(0, 10 - inn2Wickets);
+            return team2 + " won by " + wicketsLeft + (wicketsLeft == 1 ? " wicket" : " wickets");
+        }
+        return "Match tied";
     }
 
     private List<String> parseSquad(String json) {
@@ -103,6 +139,15 @@ public class MatchService {
             return objectMapper.readValue(json, new TypeReference<List<String>>() {});
         } catch (Exception e) {
             return List.of();
+        }
+    }
+
+    private Map<String, String> parseRoles(String json) {
+        if (json == null || json.isBlank()) return Map.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<Map<String, String>>() {});
+        } catch (Exception e) {
+            return Map.of();
         }
     }
 }

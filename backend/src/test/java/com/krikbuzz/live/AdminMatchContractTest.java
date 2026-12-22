@@ -89,6 +89,10 @@ class AdminMatchContractTest {
 
         // 2. Fan gets 403 on all admin routes + /simulate
         assertEquals(HttpStatus.FORBIDDEN, restTemplate.exchange(
+                "/api/admin/matches", HttpMethod.GET,
+                new HttpEntity<>(fanHeaders),
+                String.class).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, restTemplate.exchange(
                 "/api/admin/matches", HttpMethod.POST,
                 new HttpEntity<>(Map.of("id", "blocked", "teamA", "India", "teamB", "England"), fanHeaders),
                 String.class).getStatusCode());
@@ -102,17 +106,20 @@ class AdminMatchContractTest {
                 Map.of("commentary", "Blocked")).statusCode());
 
         // 3. Admin creates a new MANUAL match 'test-final'
-        Map<String, Object> createPayload = Map.of(
-                "id", "test-final",
-                "teamA", "India",
-                "teamB", "Pakistan",
-                "battingFirst", "India",
-                "oversPerInnings", 20,
-                "venue", "Narendra Modi Stadium, Ahmedabad",
-                "tossInfo", "India won the toss and opted to bat",
-                "mode", "MANUAL",
-                "teamASquad", List.of("R. Sharma", "V. Kohli", "S. Yadav"),
-                "teamBSquad", List.of("B. Azam", "M. Rizwan", "S. Afridi")
+        Map<String, Object> createPayload = Map.ofEntries(
+                Map.entry("id", "test-final"),
+                Map.entry("teamA", "India"),
+                Map.entry("teamB", "Pakistan"),
+                Map.entry("battingFirst", "India"),
+                Map.entry("oversPerInnings", 20),
+                Map.entry("venue", "Narendra Modi Stadium, Ahmedabad"),
+                Map.entry("tossInfo", "India won the toss and opted to bat"),
+                Map.entry("mode", "MANUAL"),
+                Map.entry("scheduledAt", "2026-12-22T14:00:00Z"),
+                Map.entry("teamASquad", List.of("R. Sharma", "V. Kohli", "S. Yadav")),
+                Map.entry("teamBSquad", List.of("B. Azam", "M. Rizwan", "S. Afridi")),
+                Map.entry("teamARoles", Map.of("R. Sharma", "BATTER", "V. Kohli", "BATTER", "S. Yadav", "ALL_ROUNDER")),
+                Map.entry("teamBRoles", Map.of("B. Azam", "BATTER", "M. Rizwan", "BATTER", "S. Afridi", "BOWLER"))
         );
         ResponseEntity<String> createRes = restTemplate.exchange(
                 "/api/admin/matches", HttpMethod.POST,
@@ -124,6 +131,17 @@ class AdminMatchContractTest {
         assertEquals("test-final", createdMatch.get("id").asText());
         assertEquals("MANUAL", createdMatch.get("mode").asText());
         assertTrue(createdMatch.get("simulatorPaused").asBoolean());
+        assertEquals("2026-12-22T14:00:00Z", createdMatch.get("scheduledAt").asText());
+        assertEquals("BOWLER", createdMatch.get("teamBRoles").get("S. Afridi").asText());
+
+        // Toss update before balls are bowled switches battingFirst cleanly
+        HttpResponse<String> tossRes = patchJson("/api/admin/matches/test-final", adminToken,
+                Map.of("battingFirst", "Pakistan", "tossInfo", "Pakistan won the toss and chose to bat"));
+        assertEquals(200, tossRes.statusCode());
+        assertEquals("Pakistan", objectMapper.readTree(tossRes.body()).get("match").get("battingTeam").asText());
+        // Restore India batting first for the rest of the contract assertions
+        assertEquals(200, patchJson("/api/admin/matches/test-final", adminToken,
+                Map.of("battingFirst", "India")).statusCode());
 
         // Duplicate id -> 409 Conflict
         assertEquals(HttpStatus.CONFLICT, restTemplate.exchange(
@@ -153,6 +171,7 @@ class AdminMatchContractTest {
                     "extraType", "NONE",
                     "isWicket", false,
                     "batterName", "V. Kohli",
+                    "nonStriker", "R. Sharma",
                     "bowlerName", "S. Afridi",
                     "commentary", "Cracking cover drive through the gap for four!",
                     "generateAiCommentary", false
@@ -168,6 +187,7 @@ class AdminMatchContractTest {
             assertEquals(4, ballJson.get("scorecard").get("runs").asInt());
             assertEquals("0.1", ballJson.get("scorecard").get("overs").asText());
             assertEquals("Cracking cover drive through the gap for four!", ballJson.get("ball").get("aiCommentary").asText());
+            assertEquals("R. Sharma", ballJson.get("ball").get("nonStriker").asText());
 
             JsonNode wsBall = wsEvents.poll(5, TimeUnit.SECONDS);
             assertNotNull(wsBall);
@@ -189,6 +209,105 @@ class AdminMatchContractTest {
             assertEquals("admin", wsComm.get("author").asText());
         } finally {
             session.close();
+        }
+    }
+
+    @Test
+    void firstInningsCompletesOnlyAfterDesignatedLegalOversAndSwitchesToSecondInnings() throws Exception {
+        ResponseEntity<String> adminLogin = restTemplate.postForEntity(
+                "/api/auth/login",
+                Map.of("email", "admin@krikbuzz.live", "password", "AdminPassword123!"),
+                String.class
+        );
+        assertEquals(HttpStatus.OK, adminLogin.getStatusCode());
+        String adminToken = objectMapper.readTree(adminLogin.getBody()).get("token").asText();
+        HttpHeaders adminHeaders = jsonAuthHeaders(adminToken);
+
+        ResponseEntity<String> createRes = restTemplate.exchange(
+                "/api/admin/matches", HttpMethod.POST,
+                new HttpEntity<>(Map.of(
+                        "id", "one-over-test",
+                        "teamA", "India",
+                        "teamB", "Pakistan",
+                        "battingFirst", "India",
+                        "oversPerInnings", 1,
+                        "mode", "MANUAL"
+                ), adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.CREATED, createRes.getStatusCode());
+
+        // 5 legal balls (2 runs each = 10) + 1 WIDE (1 extra) => still Innings 1 at 0.5 overs
+        for (int i = 0; i < 5; i++) {
+            ResponseEntity<String> r = restTemplate.exchange(
+                    "/api/matches/one-over-test/simulate", HttpMethod.POST,
+                    new HttpEntity<>(Map.of("runsBatter", 2, "extraType", "NONE", "isWicket", false), adminHeaders),
+                    String.class
+            );
+            assertEquals(HttpStatus.CREATED, r.getStatusCode());
+            assertEquals(1, objectMapper.readTree(r.getBody()).get("scorecard").get("innings").asInt());
+        }
+        ResponseEntity<String> wideRes = restTemplate.exchange(
+                "/api/matches/one-over-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 0, "runsExtras", 1, "extraType", "WIDE", "isWicket", false), adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.CREATED, wideRes.getStatusCode());
+        JsonNode afterWide = objectMapper.readTree(wideRes.getBody()).get("scorecard");
+        assertEquals(1, afterWide.get("innings").asInt());
+        assertEquals("0.5", afterWide.get("overs").asText());
+        assertEquals(11, afterWide.get("runs").asInt());
+
+        // 6th legal ball (4 runs => total 15) completes Innings 1 and emits fresh Innings 2 scorecard
+        ResponseEntity<String> lastBall = restTemplate.exchange(
+                "/api/matches/one-over-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 4, "extraType", "NONE", "isWicket", false), adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.CREATED, lastBall.getStatusCode());
+        JsonNode doneJson = objectMapper.readTree(lastBall.getBody());
+        assertEquals(15, doneJson.get("ball").get("score").get("runs").asInt());
+        assertEquals("1.0", doneJson.get("ball").get("score").get("overs").asText());
+        assertEquals(2, doneJson.get("scorecard").get("innings").asInt());
+        assertEquals("Pakistan", doneJson.get("scorecard").get("battingTeam").asText());
+        assertEquals(0, doneJson.get("scorecard").get("runs").asInt());
+        assertEquals("0.0", doneJson.get("scorecard").get("overs").asText());
+        assertEquals(16, doneJson.get("scorecard").get("target").asInt());
+
+        // Pakistan chases 16 with three sixes (18/0) => COMPLETED with winner result
+        for (int i = 0; i < 3; i++) {
+            ResponseEntity<String> r = restTemplate.exchange(
+                    "/api/matches/one-over-test/simulate", HttpMethod.POST,
+                    new HttpEntity<>(Map.of("runsBatter", 6, "extraType", "NONE", "isWicket", false), adminHeaders),
+                    String.class
+            );
+            assertEquals(HttpStatus.CREATED, r.getStatusCode());
+        }
+
+        ResponseEntity<String> publicList = restTemplate.getForEntity("/api/matches", String.class);
+        assertEquals(HttpStatus.OK, publicList.getStatusCode());
+        JsonNode publicMatches = objectMapper.readTree(publicList.getBody()).get("matches");
+        JsonNode finished = null;
+        for (JsonNode m : publicMatches) {
+            if ("one-over-test".equals(m.get("id").asText())) finished = m;
+        }
+        assertNotNull(finished);
+        assertEquals("COMPLETED", finished.get("status").asText());
+        assertEquals("Pakistan won by 10 wickets", finished.get("result").asText());
+
+        // GET /api/admin/matches returns only UPCOMING/LIVE and excludes completed 'one-over-test'
+        ResponseEntity<String> adminList = restTemplate.exchange(
+                "/api/admin/matches", HttpMethod.GET,
+                new HttpEntity<>(adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.OK, adminList.getStatusCode());
+        JsonNode adminMatches = objectMapper.readTree(adminList.getBody()).get("matches");
+        for (JsonNode m : adminMatches) {
+            String status = m.get("status").asText();
+            assertTrue("UPCOMING".equals(status) || "LIVE".equals(status),
+                    "Admin endpoint must exclude completed matches, found: " + status);
+            assertNotEquals("one-over-test", m.get("id").asText());
         }
     }
 }
