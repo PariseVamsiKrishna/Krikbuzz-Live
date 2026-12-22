@@ -2,30 +2,30 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, Plus, Search, User as UserIcon, WifiOff, X } from "lucide-react";
+import { Bell, BellOff, Plus, Radio, Search, User as UserIcon, WifiOff, X } from "lucide-react";
 import { AdminStudioView } from "@/components/AdminStudioView";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
-import { ChatView } from "@/components/ChatView";
 import { LiveFeedView } from "@/components/LiveFeedView";
+import { MatchesBoardView } from "@/components/MatchesBoardView";
 import { MatchSwitcher } from "@/components/MatchSwitcher";
 import { MobileNav } from "@/components/MobileNav";
 import { OverviewView } from "@/components/OverviewView";
 import { PredictionsView } from "@/components/PredictionsView";
 import { Sidebar } from "@/components/Sidebar";
+import { TeamView } from "@/components/TeamView";
 import { useMatchSocket } from "@/hooks/useMatchSocket";
-import { DEFAULT_MATCH_ID } from "@/lib/api";
 import { TOTAL_LEGAL_BALLS } from "@/lib/mockEngine";
 import { AuthResponse, Ball, FeedFilter, NavView, User } from "@/types/krikbuzz";
 
 const VIEW_META: Record<NavView, { title: string; desc: string }> = {
-  overview: { title: "Overview", desc: "Real-time telemetry & live bento scorecard" },
-  feed: { title: "Live Feed", desc: "Ball-by-ball updates & AI commentary" },
-  predict: { title: "Predictions", desc: "Call the next over and climb the board" },
-  chat: { title: "Fan Chat", desc: "Moderated real-time stadium banter" },
-  ask: { title: "Ask the Match", desc: "Strictly grounded AI Q&A" },
-  leaderboard: { title: "Leaderboard", desc: "Live prediction rankings" },
+  home: { title: "Matches", desc: "Live, upcoming and completed matches" },
+  live: { title: "Live", desc: "Live score, ball-by-ball commentary & over prediction" },
+  stats: { title: "Stats", desc: "Match charts, batting & bowling scorecards" },
+  team: { title: "Team", desc: "Squads and playing lineups" },
+  ask: { title: "Ask AI", desc: "Live match context synced for grounded explanations" },
   admin: { title: "Admin Studio", desc: "Create matches, score live & broadcast commentary" },
 };
 
@@ -119,14 +119,25 @@ interface AuthenticatedMatchCentreProps {
   onLogout: () => void;
 }
 
+function ballChipStyle(ball: Ball) {
+  if (ball.isWicket) return { label: "W", cls: "bg-rose-500/20 text-rose-400 border-rose-500/30" };
+  if (ball.runsBatter === 6) return { label: "6", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" };
+  if (ball.runsBatter === 4) return { label: "4", cls: "bg-violet-500/20 text-violet-300 border-violet-500/30" };
+  if (ball.extraType === "WIDE") return { label: `${ball.totalRuns}w`, cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" };
+  if (ball.extraType === "NO_BALL") return { label: `${ball.totalRuns}nb`, cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" };
+  if (ball.totalRuns === 0) return { label: "•", cls: "bg-white/[0.05] text-zinc-400 border-white/[0.08]" };
+  return { label: String(ball.totalRuns), cls: "bg-white/[0.08] text-white border-white/[0.12]" };
+}
+
 function AuthenticatedMatchCentre({
   user,
   token,
   onAuthSuccess,
   onLogout,
 }: AuthenticatedMatchCentreProps) {
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(DEFAULT_MATCH_ID);
-  const [activeView, setActiveView] = useState<NavView>("overview");
+  // Start on Matches Board (no match selected) immediately after login
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<NavView>("home");
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -134,9 +145,7 @@ function AuthenticatedMatchCentre({
   const [authOpen, setAuthOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [simulating, setSimulating] = useState(false);
-  const [seenChatCount, setSeenChatCount] = useState(0);
 
-  // Restore alert preference + register lightweight PWA Service Worker after sign-in
   useEffect(() => {
     try {
       if (localStorage.getItem("krikbuzz:alerts") === "true") {
@@ -150,7 +159,6 @@ function AuthenticatedMatchCentre({
     }
   }, []);
 
-  // Keyboard shortcuts: Cmd/Ctrl + K for quick search/Ask AI, Escape to close dialogs
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -184,7 +192,6 @@ function AuthenticatedMatchCentre({
     scorecard,
     balls,
     overStats,
-    chatMessages,
     leaderboard,
     myPredictions,
     inningsSummaries,
@@ -193,7 +200,6 @@ function AuthenticatedMatchCentre({
     loading,
     error,
     retry,
-    sendChat,
     submitPrediction,
     refreshMyPredictions,
     askMatch,
@@ -205,25 +211,27 @@ function AuthenticatedMatchCentre({
     regenerateAiCommentary,
   } = useMatchSocket({
     matchId: selectedMatchId,
+    token,
     onWicket: handleWicket,
   });
-
-  useEffect(() => {
-    setSeenChatCount(0);
-  }, [selectedMatchId]);
 
   useEffect(() => {
     refreshMyPredictions(token);
   }, [token, refreshMyPredictions, match?.currentOver]);
 
-  useEffect(() => {
-    if (activeView === "chat") {
-      setSeenChatCount(chatMessages.length);
-    }
-  }, [activeView, chatMessages.length]);
+  function openMatch(id: string) {
+    setSelectedMatchId(id);
+    setActiveView("live");
+  }
 
-  const unreadChat =
-    activeView === "chat" ? 0 : Math.max(0, chatMessages.length - seenChatCount);
+  function handleSelectView(view: NavView) {
+    if (view === "home") {
+      setSelectedMatchId(null);
+      setActiveView("home");
+      return;
+    }
+    setActiveView(view);
+  }
 
   const currentInnings = scorecard?.innings ?? match?.currentInnings ?? 1;
   const currentOver = match?.currentOver ?? 1;
@@ -234,14 +242,6 @@ function AuthenticatedMatchCentre({
     currentInnings === 2 && scorecard?.target
       ? Math.min(100, Math.round(((scorecard.runs ?? 0) / scorecard.target) * 100))
       : Math.min(100, Math.round((legalBalls / totalLegalBalls) * 100));
-
-  function handleAuthSuccess(auth: AuthResponse) {
-    onAuthSuccess(auth, true);
-  }
-
-  function handleLogout() {
-    onLogout();
-  }
 
   async function handleToggleAlerts() {
     if (typeof window === "undefined" || !("Notification" in window)) return;
@@ -260,53 +260,129 @@ function AuthenticatedMatchCentre({
     }
   }
 
-  async function handlePrimaryCta() {
-    if (user?.role === "admin") {
-      setSimulating(true);
-      try {
-        await simulateNextBall(token);
-      } finally {
-        setSimulating(false);
-      }
-      return;
+  async function handleSimulate() {
+    if (user.role !== "admin" || !selectedMatchId) return;
+    setSimulating(true);
+    try {
+      await simulateNextBall(token);
+    } finally {
+      setSimulating(false);
     }
-    setActiveView("predict");
   }
 
   const meta = VIEW_META[activeView];
+  const lastSix = balls.slice(0, 6).reverse();
+  const isBoard = selectedMatchId === null && activeView !== "admin";
+
+  // Initial post-login Matches Board (no match dashboard shown yet)
+  if (isBoard) {
+    return (
+      <div className="min-h-screen p-3 md:p-4">
+        <main className="glass-shell mx-auto min-h-[calc(100vh-32px)] max-w-[1440px] rounded-[28px] p-4 sm:p-6">
+          <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center">
+                <svg viewBox="0 0 40 40" className="h-9 w-9 drop-shadow-[0_0_14px_rgba(56,189,248,0.55)]">
+                  <defs>
+                    <linearGradient id="kb-board-grad" x1="4" y1="6" x2="36" y2="34" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#38bdf8" />
+                      <stop offset="0.55" stopColor="#3b82f6" />
+                      <stop offset="1" stopColor="#6366f1" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    d="M5 26c4-11 9-16 14-10 4 4 4 10 10 10 5 0 7-6 7-11"
+                    fill="none"
+                    stroke="url(#kb-board-grad)"
+                    strokeWidth="4.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="31" cy="11" r="2.6" fill="#ffffff" />
+                </svg>
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-white">Krikbuzz Live</h1>
+                <p className="text-xs text-zinc-400">
+                  Pick a live, upcoming, or completed match to open its dashboard
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100"
+              >
+                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                {connectionState === "mock" ? "Demo Data" : "Connected"}
+              </span>
+
+              {user.role === "admin" && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("admin")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
+                >
+                  <Radio className="h-3.5 w-3.5" />
+                  Admin Studio
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setAuthOpen(true)}
+                className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
+              >
+                <UserIcon className="h-3.5 w-3.5" />
+                {user.name}
+              </button>
+            </div>
+          </header>
+
+          <MatchesBoardView matches={matches} loading={loading} onSelectMatch={openMatch} />
+        </main>
+
+        <AuthModal
+          open={authOpen}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={(auth) => onAuthSuccess(auth, true)}
+          onLogout={onLogout}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen p-3 pb-24 md:p-4 md:pb-4">
       <div className="mx-auto flex max-w-[1440px] gap-4">
-        {/* Separate Floating Left Glass Sidebar (matches reference frames) */}
         <Sidebar
           activeView={activeView}
-          onSelectView={setActiveView}
+          onSelectView={handleSelectView}
           feedFilter={feedFilter}
           onSelectFeedFilter={setFeedFilter}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           openOver={openOver}
-          unreadChat={unreadChat}
           matchInnings={currentInnings}
           progressPct={progressPct}
           user={user}
-          isAdmin={user?.role === "admin"}
+          isAdmin={user.role === "admin"}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
 
-        {/* Separate Floating Right Main Glass Panel */}
         <main className="glass-shell min-h-[calc(100vh-32px)] min-w-0 flex-1 rounded-[28px] p-4 sm:p-6">
-          {/* Top Header Bar */}
           <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[26px]">
                 {meta.title}
               </h1>
               <p aria-live="polite" className="mt-0.5 truncate text-xs text-zinc-400">
-                {match?.id === "demo" || !match ? "Demo Match" : match.venue || match.id} ·{" "}
-                {match?.teamA || "IND"} vs {match?.teamB || "AUS"} · Innings {currentInnings}
+                {match?.venue || match?.id || "Match"} · {match?.teamA || "Team A"} vs{" "}
+                {match?.teamB || "Team B"} · Innings {currentInnings}
                 <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
                   ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
                 </span>
@@ -314,12 +390,14 @@ function AuthenticatedMatchCentre({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <MatchSwitcher
-                matches={matches}
-                selectedMatchId={selectedMatchId}
-                onSelect={setSelectedMatchId}
-              />
-              {/* Secondary dark-glass Live Status Pill */}
+              {selectedMatchId && (
+                <MatchSwitcher
+                  matches={matches}
+                  selectedMatchId={selectedMatchId}
+                  onSelect={openMatch}
+                />
+              )}
+
               <span
                 role="status"
                 aria-live="polite"
@@ -352,12 +430,10 @@ function AuthenticatedMatchCentre({
                 )}
               </span>
 
-              {/* Wicket Alerts Bell */}
               <button
                 type="button"
                 onClick={handleToggleAlerts}
                 aria-label={alertsEnabled ? "Disable wicket alerts" : "Enable wicket alerts"}
-                title={alertsEnabled ? "Wicket alerts on" : "Enable wicket alerts"}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-white/70 ${
                   alertsEnabled
                     ? "border-white/25 bg-white/15 text-white"
@@ -367,7 +443,6 @@ function AuthenticatedMatchCentre({
                 {alertsEnabled ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
               </button>
 
-              {/* Mobile Auth Icon */}
               <button
                 type="button"
                 onClick={() => setAuthOpen(true)}
@@ -377,20 +452,17 @@ function AuthenticatedMatchCentre({
                 <UserIcon className="h-4 w-4" />
               </button>
 
-              {/* Primary luminous white CTA */}
-              <button
-                type="button"
-                onClick={handlePrimaryCta}
-                disabled={simulating}
-                className="cta-white inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60 sm:text-[13px]"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
-                {user?.role === "admin"
-                  ? simulating
-                    ? "Bowling..."
-                    : "Simulate Ball"
-                  : `Predict Over`}
-              </button>
+              {user.role === "admin" && selectedMatchId && (
+                <button
+                  type="button"
+                  onClick={handleSimulate}
+                  disabled={simulating}
+                  className="cta-white inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60 sm:text-[13px]"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  {simulating ? "Bowling..." : "Simulate Ball"}
+                </button>
+              )}
             </div>
           </header>
 
@@ -410,7 +482,6 @@ function AuthenticatedMatchCentre({
             </div>
           )}
 
-          {/* Animated View Switcher */}
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView}
@@ -419,55 +490,92 @@ function AuthenticatedMatchCentre({
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             >
-              {activeView === "overview" && (
+              {activeView === "live" && (
+                <div className="space-y-4">
+                  {/* Live Score Banner */}
+                  <div className="glass-card flex flex-wrap items-center justify-between gap-4 rounded-[24px] p-5">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                        {scorecard?.battingTeam || match?.teamA} · Innings {currentInnings}
+                        {match?.status ? ` · ${match.status}` : ""}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-baseline gap-3">
+                        <span className="tabular-nums text-4xl font-bold leading-none text-white">
+                          <AnimatedNumber value={scorecard?.runs ?? 0} />/{scorecard?.wickets ?? 0}
+                        </span>
+                        <span className="tabular-nums text-sm text-zinc-300">
+                          {scorecard?.overs ?? "0.0"} ov · CRR {(scorecard?.runRate ?? 0).toFixed(2)}
+                        </span>
+                        {scorecard?.target != null && (
+                          <span className="tabular-nums rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+                            Target {scorecard.target}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {lastSix.length === 0 ? (
+                        <span className="text-xs text-zinc-500">Awaiting first delivery</span>
+                      ) : (
+                        lastSix.map((b) => {
+                          const chip = ballChipStyle(b);
+                          return (
+                            <span
+                              key={b.seq}
+                              className={`tabular-nums inline-flex h-7 min-w-7 items-center justify-center rounded-full border px-2 text-xs font-bold ${chip.cls}`}
+                            >
+                              {chip.label}
+                            </span>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Commentary + Current/Next Over Prediction */}
+                  <div className="grid gap-4 xl:grid-cols-[1.55fr_1fr]">
+                    <LiveFeedView
+                      balls={balls}
+                      scorecard={scorecard}
+                      inningsSummaries={inningsSummaries}
+                      filter={feedFilter}
+                      onChangeFilter={setFeedFilter}
+                      searchQuery={searchQuery}
+                      loading={loading}
+                    />
+                    <PredictionsView
+                      mode="predict"
+                      stacked
+                      match={match}
+                      myPredictions={myPredictions}
+                      leaderboard={leaderboard}
+                      user={user}
+                      isMockMode={isMockMode}
+                      token={token}
+                      onSubmitPrediction={submitPrediction}
+                      onRequireAuth={() => setAuthOpen(true)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeView === "stats" && (
                 <OverviewView
                   match={match}
                   scorecard={scorecard}
                   balls={balls}
                   overStats={overStats}
-                  onNavigate={setActiveView}
+                  onNavigate={handleSelectView}
                 />
               )}
 
-              {activeView === "feed" && (
-                <LiveFeedView
-                  balls={balls}
-                  scorecard={scorecard}
-                  inningsSummaries={inningsSummaries}
-                  filter={feedFilter}
-                  onChangeFilter={setFeedFilter}
-                  searchQuery={searchQuery}
-                  loading={loading}
-                />
-              )}
-
-              {(activeView === "predict" || activeView === "leaderboard") && (
-                <PredictionsView
-                  mode={activeView}
-                  match={match}
-                  myPredictions={myPredictions}
-                  leaderboard={leaderboard}
-                  user={user}
-                  isMockMode={isMockMode}
-                  token={token}
-                  onSubmitPrediction={submitPrediction}
-                  onRequireAuth={() => setAuthOpen(true)}
-                />
-              )}
-
-              {activeView === "chat" && (
-                <ChatView
-                  messages={chatMessages}
-                  user={user}
-                  token={token}
-                  isMockMode={isMockMode}
-                  onSendMessage={sendChat}
-                  onRequireAuth={() => setAuthOpen(true)}
-                />
-              )}
+              {activeView === "team" && <TeamView match={match} scorecard={scorecard} />}
 
               {activeView === "ask" && (
                 <AskAiView
+                  match={match}
+                  scorecard={scorecard}
+                  balls={balls}
                   user={user}
                   token={token}
                   isMockMode={isMockMode}
@@ -484,7 +592,7 @@ function AuthenticatedMatchCentre({
                   activeMatch={match}
                   scorecard={scorecard}
                   balls={balls}
-                  onSelectMatch={setSelectedMatchId}
+                  onSelectMatch={openMatch}
                   onCreateMatch={createMatch}
                   onUpdateMatch={updateMatch}
                   onPostBall={postBall}
@@ -498,15 +606,12 @@ function AuthenticatedMatchCentre({
         </main>
       </div>
 
-      {/* Mobile Frosted-Glass Bottom Nav */}
       <MobileNav
         activeView={activeView}
-        onSelectView={setActiveView}
-        unreadChat={unreadChat}
-        isAdmin={user?.role === "admin"}
+        onSelectView={handleSelectView}
+        isAdmin={user.role === "admin"}
       />
 
-      {/* Quick Search / Command Palette (⌘K) */}
       <AnimatePresence>
         {searchOpen && (
           <motion.div
@@ -533,7 +638,7 @@ function AuthenticatedMatchCentre({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter balls by player, or jump to Ask the Match..."
+                  placeholder="Filter commentary by player, or jump to Ask AI..."
                   className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                 />
                 <button
@@ -549,33 +654,43 @@ function AuthenticatedMatchCentre({
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveView("feed");
+                    handleSelectView("live");
                     setFeedFilter("all");
                     setSearchOpen(false);
                   }}
                   className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
                 >
-                  Filter Live Feed
+                  Live Commentary
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveView("ask");
-                    setSearchOpen(false);
-                  }}
-                  className="cta-white rounded-full px-3 py-1.5 text-xs font-semibold"
-                >
-                  Open Ask the Match
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveView("predict");
+                    handleSelectView("stats");
                     setSearchOpen(false);
                   }}
                   className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
                 >
-                  Predict Over {openOver}
+                  Match Stats
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView("team");
+                    setSearchOpen(false);
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                >
+                  Team Squads
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView("ask");
+                    setSearchOpen(false);
+                  }}
+                  className="cta-white rounded-full px-3 py-1.5 text-xs font-semibold"
+                >
+                  Ask AI
                 </button>
               </div>
             </motion.div>
@@ -583,13 +698,12 @@ function AuthenticatedMatchCentre({
         )}
       </AnimatePresence>
 
-      {/* Auth Modal */}
       <AuthModal
         open={authOpen}
         user={user}
         onClose={() => setAuthOpen(false)}
-        onSuccess={handleAuthSuccess}
-        onLogout={handleLogout}
+        onSuccess={(auth) => onAuthSuccess(auth, true)}
+        onLogout={onLogout}
       />
     </div>
   );

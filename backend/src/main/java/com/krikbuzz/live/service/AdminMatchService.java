@@ -1,0 +1,213 @@
+package com.krikbuzz.live.service;
+
+import com.krikbuzz.live.dto.CreateMatchRequest;
+import com.krikbuzz.live.dto.MatchDto;
+import com.krikbuzz.live.dto.UpdateMatchRequest;
+import com.krikbuzz.live.entity.Ball;
+import com.krikbuzz.live.entity.Match;
+import com.krikbuzz.live.event.CommentaryUpdatedEvent;
+import com.krikbuzz.live.event.MatchStatusUpdatedEvent;
+import com.krikbuzz.live.exception.AppException;
+import com.krikbuzz.live.repository.BallRepository;
+import com.krikbuzz.live.repository.MatchRepository;
+import com.krikbuzz.live.security.AuthPrincipal;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.*;
+
+@Service
+public class AdminMatchService {
+    private static final Set<String> VALID_MODES = Set.of("MANUAL", "SIMULATED");
+    private static final Set<String> VALID_STATUSES = Set.of("LIVE", "UPCOMING", "COMPLETED");
+
+    private final MatchRepository matchRepository;
+    private final BallRepository ballRepository;
+    private final MatchService matchService;
+    private final BallCommentaryService commentaryService;
+    private final ApplicationEventPublisher eventPublisher;
+    private final ObjectMapper objectMapper;
+
+    public AdminMatchService(
+            MatchRepository matchRepository,
+            BallRepository ballRepository,
+            MatchService matchService,
+            BallCommentaryService commentaryService,
+            ApplicationEventPublisher eventPublisher,
+            ObjectMapper objectMapper
+    ) {
+        this.matchRepository = matchRepository;
+        this.ballRepository = ballRepository;
+        this.matchService = matchService;
+        this.commentaryService = commentaryService;
+        this.eventPublisher = eventPublisher;
+        this.objectMapper = objectMapper;
+    }
+
+    @Transactional
+    public MatchDto createMatch(CreateMatchRequest req, AuthPrincipal principal) {
+        if (req == null || isBlank(req.teamA()) || isBlank(req.teamB())) {
+            throw AppException.badRequest("teamA and teamB are required");
+        }
+        String teamA = req.teamA().trim();
+        String teamB = req.teamB().trim();
+        if (teamA.equalsIgnoreCase(teamB)) {
+            throw AppException.badRequest("teamA and teamB must be distinct");
+        }
+
+        int overs = req.oversPerInnings() == null ? 5 : req.oversPerInnings();
+        if (overs < 1 || overs > 50) {
+            throw AppException.badRequest("oversPerInnings must be between 1 and 50");
+        }
+
+        String id = isBlank(req.id()) ? generateSlug(teamA, teamB) : slugify(req.id());
+        if (id.isEmpty()) {
+            id = generateSlug(teamA, teamB);
+        }
+        if (matchRepository.existsById(id)) {
+            throw AppException.conflict("Match with id '" + id + "' already exists");
+        }
+
+        String mode = isBlank(req.mode()) ? "MANUAL" : req.mode().trim().toUpperCase(Locale.ROOT);
+        if (!VALID_MODES.contains(mode)) {
+            throw AppException.badRequest("mode must be MANUAL or SIMULATED");
+        }
+
+        String status = isBlank(req.status()) ? "LIVE" : req.status().trim().toUpperCase(Locale.ROOT);
+        if (!VALID_STATUSES.contains(status)) {
+            throw AppException.badRequest("status must be LIVE, UPCOMING, or COMPLETED");
+        }
+
+        String battingFirst = !isBlank(req.battingFirst()) && req.battingFirst().trim().equalsIgnoreCase(teamB)
+                ? teamB : teamA;
+        String bowlingFirst = battingFirst.equals(teamA) ? teamB : teamA;
+
+        Match match = new Match();
+        match.setId(id);
+        match.setTeamA(teamA);
+        match.setTeamB(teamB);
+        match.setStatus(status);
+        match.setCurrentInnings((short) 1);
+        match.setCurrentOver(1);
+        match.setMatchCycle(1);
+        match.setLastSeq(0);
+        match.setOversPerInnings(overs);
+        match.setBattingTeam(battingFirst);
+        match.setBowlingTeam(bowlingFirst);
+        match.setMode(mode);
+        match.setSimulatorPaused("MANUAL".equals(mode));
+        match.setTeamASquad(serializeSquad(req.teamASquad()));
+        match.setTeamBSquad(serializeSquad(req.teamBSquad()));
+        match.setTossInfo(trimOrNull(req.tossInfo(), 160));
+        match.setVenue(trimOrNull(req.venue(), 120));
+        match.setCreatedBy(principal != null ? principal.userId() : null);
+        match.setUpdatedAt(Instant.now());
+        matchRepository.save(match);
+
+        return matchService.toMatchDto(match);
+    }
+
+    @Transactional
+    public MatchDto updateMatch(String matchId, UpdateMatchRequest req) {
+        Match match = matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> AppException.notFound("Match not found: " + matchId));
+
+        if (req != null) {
+            if (!isBlank(req.status())) {
+                String status = req.status().trim().toUpperCase(Locale.ROOT);
+                if (!VALID_STATUSES.contains(status)) {
+                    throw AppException.badRequest("status must be LIVE, UPCOMING, or COMPLETED");
+                }
+                match.setStatus(status);
+            }
+            if (req.simulatorPaused() != null) {
+                match.setSimulatorPaused(req.simulatorPaused());
+            }
+            if (req.tossInfo() != null) {
+                match.setTossInfo(trimOrNull(req.tossInfo(), 160));
+            }
+            if (req.venue() != null) {
+                match.setVenue(trimOrNull(req.venue(), 120));
+            }
+            if (!isBlank(req.mode())) {
+                String mode = req.mode().trim().toUpperCase(Locale.ROOT);
+                if (!VALID_MODES.contains(mode)) {
+                    throw AppException.badRequest("mode must be MANUAL or SIMULATED");
+                }
+                match.setMode(mode);
+            }
+        }
+        match.setUpdatedAt(Instant.now());
+        matchRepository.save(match);
+
+        eventPublisher.publishEvent(new MatchStatusUpdatedEvent(
+                match.getId(), match.getStatus(), match.getTossInfo(), match.getVenue(), match.isSimulatorPaused()));
+        return matchService.toMatchDto(match);
+    }
+
+    @Transactional
+    public String updateCommentary(String matchId, int seq, String rawCommentary) {
+        String commentary = rawCommentary == null ? "" : rawCommentary.trim();
+        if (commentary.isEmpty() || commentary.length() > 300) {
+            throw AppException.badRequest("Commentary must be between 1 and 300 characters");
+        }
+        Ball ball = ballRepository.findByMatchIdAndSeq(matchId, seq)
+                .orElseThrow(() -> AppException.notFound("Ball not found: " + matchId + " seq=" + seq));
+        ball.setAiCommentary(commentary);
+        ballRepository.save(ball);
+        eventPublisher.publishEvent(new CommentaryUpdatedEvent(matchId, seq, commentary, "admin"));
+        return commentary;
+    }
+
+    @Transactional
+    public String regenerateAiCommentary(String matchId, int seq) {
+        Ball ball = ballRepository.findByMatchIdAndSeq(matchId, seq)
+                .orElseThrow(() -> AppException.notFound("Ball not found: " + matchId + " seq=" + seq));
+        String generated = commentaryService.generateForBall(ball, true);
+        ball.setAiCommentary(generated);
+        ballRepository.save(ball);
+        eventPublisher.publishEvent(new CommentaryUpdatedEvent(matchId, seq, generated, "ai"));
+        return generated;
+    }
+
+    private String serializeSquad(List<String> squad) {
+        if (squad == null || squad.isEmpty()) return null;
+        List<String> cleaned = squad.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        if (cleaned.isEmpty()) return null;
+        try {
+            return objectMapper.writeValueAsString(cleaned);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String generateSlug(String teamA, String teamB) {
+        String shortId = UUID.randomUUID().toString().substring(0, 6);
+        String base = slugify(teamA + "-vs-" + teamB);
+        if (base.length() > 50) base = base.substring(0, 50);
+        return base + "-" + shortId;
+    }
+
+    private static String slugify(String raw) {
+        return raw.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+    }
+
+    private static String trimOrNull(String s, int max) {
+        if (s == null || s.trim().isEmpty()) return null;
+        String t = s.trim();
+        return t.length() > max ? t.substring(0, max) : t;
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+}

@@ -1,0 +1,2 @@
+ALTER TABLE balls ADD COLUMN non_striker VARCHAR(64);
+ALTER TABLE balls ADD COLUMN player_out VARCHAR(64);

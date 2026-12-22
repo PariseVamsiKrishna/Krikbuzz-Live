@@ -17,6 +17,9 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+ws:
+  require-auth: false
+
 app:
   redis:
     enabled: false
@@ -33,3 +36,4 @@ app:
   match:
     demo-id: demo
     overs-per-innings: 5
+    seed-sample-balls: false

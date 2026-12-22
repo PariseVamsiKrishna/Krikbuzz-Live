@@ -5,41 +5,40 @@ import { api, ApiClientError, FORCE_MOCK_MODE, WS_BASE } from "@/lib/api";
 import {
   answerMockQuestion,
   buildMatchSnapshot,
-  checkMockModeration,
   commentaryForBall,
   createInitialMockState,
   MockEngineState,
+  seedDefaultMockEngines,
   stepMockDelivery,
 } from "@/lib/mockEngine";
 import {
   Ball,
-  ChatMessage,
   ConnectionState,
   CreateMatchPayload,
   InningsSummary,
   LeaderboardEntry,
+  MatchContextPayload,
   MatchData,
   OverStat,
   Prediction,
   Scorecard,
   SimulateBallPayload,
   UpdateMatchPayload,
-  User,
 } from "@/types/krikbuzz";
 
 const OFFLINE_CACHE_KEY = "krikbuzz:obsidian:offline:v1";
 
 interface UseMatchSocketOptions {
-  matchId: string;
+  matchId: string | null;
+  token?: string | null;
   onWicket?: (ball: Ball) => void;
 }
 
-export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
+export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptions) {
   const [matches, setMatches] = useState<MatchData[]>([]);
   const [match, setMatch] = useState<MatchData | null>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [myPredictions, setMyPredictions] = useState<Prediction[]>([]);
   const [inningsSummaries, setInningsSummaries] = useState<InningsSummary[]>([]);
@@ -58,8 +57,8 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mockStateRef = useRef<MockEngineState | null>(null);
   const mockEnginesRef = useRef<Map<string, MockEngineState>>(new Map());
-  const matchIdRef = useRef<string>(matchId);
-  const mockChatTimesRef = useRef<number[]>([]);
+  const matchIdRef = useRef<string | null>(matchId);
+  const tokenRef = useRef<string | null>(token ?? null);
   const retryAttemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
   const onWicketRef = useRef(onWicket);
@@ -72,8 +71,13 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     matchIdRef.current = matchId;
   }, [matchId]);
 
+  useEffect(() => {
+    tokenRef.current = token ?? null;
+  }, [token]);
+
   const persistOfflineCache = useCallback(
     (nextMatch: MatchData | null, nextScorecard: Scorecard | null, nextBalls: Ball[]) => {
+      if (!matchId) return;
       try {
         localStorage.setItem(
           OFFLINE_CACHE_KEY,
@@ -191,10 +195,23 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     if (unmountedRef.current) return;
     if (mockIntervalRef.current) clearInterval(mockIntervalRef.current);
 
+    seedDefaultMockEngines(mockEnginesRef.current);
+    syncMockMatches();
+    setIsMockMode(true);
+    setConnectionState("mock");
+    setError(null);
+    setLoading(false);
+
+    if (!matchId) {
+      mockStateRef.current = null;
+      return;
+    }
+
     let engine = mockEnginesRef.current.get(matchId);
     if (!engine) {
       engine = createInitialMockState(matchId);
       mockEnginesRef.current.set(matchId, engine);
+      syncMockMatches();
     }
     mockStateRef.current = engine;
     const snap = buildMatchSnapshot(engine);
@@ -209,15 +226,9 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     setBalls(sortedDesc);
     setMatch(snap);
     setScorecard(snap.scorecard);
-    setChatMessages([...engine.chat]);
     setLeaderboard([...engine.leaderboard]);
     setMyPredictions([...engine.predictions].reverse());
     setInningsSummaries([...engine.summaries]);
-    syncMockMatches();
-    setIsMockMode(true);
-    setConnectionState("mock");
-    setError(null);
-    setLoading(false);
     persistOfflineCache(snap, snap.scorecard, sortedDesc);
 
     mockIntervalRef.current = setInterval(() => {
@@ -235,14 +246,15 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   }, []);
 
   const connectLiveWs = useCallback(() => {
-    if (unmountedRef.current || FORCE_MOCK_MODE || !WS_BASE) return;
+    if (unmountedRef.current || FORCE_MOCK_MODE || !WS_BASE || !matchId) return;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
 
     setConnectionState(
       typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "reconnecting"
     );
 
-    const wsUrl = `${WS_BASE}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+    const tokenParam = tokenRef.current ? `&token=${encodeURIComponent(tokenRef.current)}` : "";
+    const wsUrl = `${WS_BASE}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}${tokenParam}`;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
@@ -306,15 +318,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
               ballMapRef.current.set(msg.seq, { ...existing, aiCommentary: msg.commentary });
               setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
             }
-            break;
-          }
-          case "chat": {
-            const incomingMsg: ChatMessage = msg.message;
-            setChatMessages((prev) => {
-              if (prev.some((m) => m.id === incomingMsg.id)) return prev;
-              const next = [...prev, incomingMsg];
-              return next.length > 100 ? next.slice(next.length - 100) : next;
-            });
             break;
           }
           case "leaderboard_update": {
@@ -384,10 +387,26 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
       return;
     }
 
+    if (!matchId) {
+      try {
+        const matchRes = await api.getMatches();
+        if (unmountedRef.current) return;
+        setMatches(matchRes.matches || []);
+        setMatch(null);
+        setScorecard(null);
+        setIsMockMode(false);
+        setConnectionState("live");
+        setLoading(false);
+      } catch {
+        if (unmountedRef.current) return;
+        startMockMode();
+      }
+      return;
+    }
+
     try {
-      const [matchRes, chatRes, lbRes] = await Promise.allSettled([
+      const [matchRes, lbRes] = await Promise.allSettled([
         api.getMatches(),
-        api.getChat(matchId),
         api.getLeaderboard(matchId),
       ]);
       if (matchRes.status !== "fulfilled") {
@@ -403,7 +422,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
         setInningsSummaries(found.inningsSummaries || []);
         persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
       }
-      setChatMessages(chatRes.status === "fulfilled" ? chatRes.value.messages || [] : []);
       setLeaderboard(lbRes.status === "fulfilled" ? lbRes.value.leaderboard || [] : []);
       setIsMockMode(false);
       setLoading(false);
@@ -427,7 +445,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     ballMapRef.current = new Map();
     lastSeqRef.current = 0;
     setBalls([]);
-    setChatMessages([]);
     setLeaderboard([]);
     setMyPredictions([]);
     setInningsSummaries([]);
@@ -464,6 +481,10 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
 
   const refreshMyPredictions = useCallback(
     async (token: string | null) => {
+      if (!matchId) {
+        setMyPredictions([]);
+        return;
+      }
       if (isMockMode) {
         setMyPredictions([...(mockStateRef.current?.predictions || [])].reverse());
         return;
@@ -482,48 +503,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     [isMockMode, matchId]
   );
 
-  const sendChat = useCallback(
-    async (text: string, token: string | null, user: User | null) => {
-      const trimmed = text.trim();
-      if (!trimmed || trimmed.length > 300) {
-        throw new ApiClientError(400, "Message must be between 1 and 300 characters");
-      }
-
-      if (isMockMode && mockStateRef.current) {
-        const now = Date.now();
-        mockChatTimesRef.current = mockChatTimesRef.current.filter((t) => now - t < 10_000);
-        if (mockChatTimesRef.current.length >= 5) {
-          throw new ApiClientError(429, "Rate limit exceeded: max 5 messages per 10 seconds");
-        }
-        mockChatTimesRef.current.push(now);
-
-        const mod = checkMockModeration(trimmed);
-        if (!mod.allowed) {
-          throw new ApiClientError(422, "Message blocked by moderation", mod.reason);
-        }
-
-        const msg: ChatMessage = {
-          id: mockStateRef.current.nextChatId++,
-          matchId,
-          userId: user?.id || "local-user",
-          userName: user?.name || "You",
-          text: trimmed,
-          createdAt: new Date().toISOString(),
-        };
-        mockStateRef.current.chat.push(msg);
-        setChatMessages((prev) => [...prev, msg]);
-        return msg;
-      }
-
-      if (!token) {
-        throw new ApiClientError(401, "Please sign in to chat");
-      }
-      const res = await api.postChat(matchId, trimmed, token);
-      return res.message;
-    },
-    [isMockMode, matchId]
-  );
-
   const submitPrediction = useCallback(
     async (
       innings: number,
@@ -531,6 +510,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
       bucket: "0-5" | "6-10" | "11+",
       token: string | null
     ) => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
       if (isMockMode && mockStateRef.current) {
         const engine = mockStateRef.current;
         const currentOver = match?.currentOver ?? 1;
@@ -565,7 +545,12 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
   );
 
   const askMatch = useCallback(
-    async (question: string, token: string | null): Promise<string> => {
+    async (
+      question: string,
+      token: string | null,
+      matchContext?: MatchContextPayload
+    ): Promise<string> => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
       const trimmed = question.trim();
       if (!trimmed) {
         throw new ApiClientError(400, "Please enter a question");
@@ -577,7 +562,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
       if (!token) {
         throw new ApiClientError(401, "Please sign in to ask AI");
       }
-      const res = await api.askMatch(matchId, trimmed, token);
+      const res = await api.askMatch(matchId, trimmed, token, matchContext);
       return res.answer;
     },
     [isMockMode, matchId]
@@ -585,6 +570,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
 
   const postBall = useCallback(
     async (payload: SimulateBallPayload, token: string | null) => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
       if (isMockMode) {
         return applyMockTick(payload);
       }
@@ -664,6 +650,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
 
   const updateCommentary = useCallback(
     async (seq: number, commentary: string, token: string | null): Promise<string> => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
       if (isMockMode) {
         const existing = ballMapRef.current.get(seq);
         if (!existing) throw new ApiClientError(404, `Ball seq #${seq} not found`);
@@ -686,6 +673,7 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
 
   const regenerateAiCommentary = useCallback(
     async (seq: number, token: string | null): Promise<string> => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
       if (isMockMode) {
         const existing = ballMapRef.current.get(seq);
         if (!existing) throw new ApiClientError(404, `Ball seq #${seq} not found`);
@@ -726,7 +714,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     scorecard,
     balls,
     overStats,
-    chatMessages,
     leaderboard,
     myPredictions,
     inningsSummaries,
@@ -735,7 +722,6 @@ export function useMatchSocket({ matchId, onWicket }: UseMatchSocketOptions) {
     loading,
     error,
     retry: bootstrap,
-    sendChat,
     submitPrediction,
     refreshMyPredictions,
     askMatch,

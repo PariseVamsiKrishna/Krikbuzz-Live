@@ -8,6 +8,7 @@ import { LeaderboardEntry, MatchData, Prediction, User } from "@/types/krikbuzz"
 
 interface PredictionsViewProps {
   mode: "predict" | "leaderboard";
+  stacked?: boolean;
   match: MatchData | null;
   myPredictions: Prediction[];
   leaderboard: LeaderboardEntry[];
@@ -31,6 +32,7 @@ const BUCKETS: Array<{ value: "0-5" | "6-10" | "11+"; label: string; desc: strin
 
 export function PredictionsView({
   mode,
+  stacked = false,
   match,
   myPredictions,
   leaderboard,
@@ -75,7 +77,13 @@ export function PredictionsView({
   }
 
   return (
-    <div className={mode === "predict" ? "grid gap-4 lg:grid-cols-[1.25fr_1fr]" : "space-y-4"}>
+    <div
+      className={
+        mode === "predict" && !stacked
+          ? "grid gap-4 lg:grid-cols-[1.25fr_1fr]"
+          : "space-y-4"
+      }
+    >
       {mode === "predict" && (
         <div className="space-y-4">
           {/* Active Prediction Card */}

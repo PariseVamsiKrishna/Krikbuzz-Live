@@ -1,14 +1,11 @@
 package com.krikbuzz.live.realtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.krikbuzz.live.match.Ball;
-import com.krikbuzz.live.match.BallRepository;
-import com.krikbuzz.live.match.Match;
-import com.krikbuzz.live.match.MatchRepository;
-import com.krikbuzz.live.match.ScorecardCalculator;
-import com.krikbuzz.live.match.dto.BallDto;
-import com.krikbuzz.live.match.dto.BallScorecardSnapshot;
-import com.krikbuzz.live.match.dto.ScorecardDto;
+import com.krikbuzz.live.dto.BallDto;
+import com.krikbuzz.live.dto.BallScorecardSnapshot;
+import com.krikbuzz.live.dto.ScorecardDto;
+import com.krikbuzz.live.repository.MatchRepository;
+import com.krikbuzz.live.service.MatchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -19,31 +16,34 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.io.IOException;
 import java.net.URI;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
 
 @Component
 public class MatchWebSocketHandler extends TextWebSocketHandler {
     private static final Logger log = LoggerFactory.getLogger(MatchWebSocketHandler.class);
+    private static final CloseStatus MATCH_NOT_FOUND = new CloseStatus(4404, "Match not found");
     private static final int MAX_INITIAL_REPLAY = 500;
 
     private final SessionRegistry sessionRegistry;
     private final MatchRepository matchRepository;
-    private final BallRepository ballRepository;
-    private final ScorecardCalculator scorecardCalculator;
+    private final MatchService matchService;
+    private final BallEventBroadcastListener broadcastListener;
     private final ObjectMapper objectMapper;
 
     public MatchWebSocketHandler(
             SessionRegistry sessionRegistry,
             MatchRepository matchRepository,
-            BallRepository ballRepository,
-            ScorecardCalculator scorecardCalculator,
+            MatchService matchService,
+            BallEventBroadcastListener broadcastListener,
             ObjectMapper objectMapper
     ) {
         this.sessionRegistry = sessionRegistry;
         this.matchRepository = matchRepository;
-        this.ballRepository = ballRepository;
-        this.scorecardCalculator = scorecardCalculator;
+        this.matchService = matchService;
+        this.broadcastListener = broadcastListener;
         this.objectMapper = objectMapper;
     }
 
@@ -67,73 +67,76 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
             }
         }
 
-        // 1. Thread-safe wrapper with slow-client protection (2s send limit, 64KB buffer)
+        // 1. Check match exists before registering; close immediately if unknown
+        if (!matchRepository.existsById(matchId)) {
+            safeClose(rawSession, MATCH_NOT_FOUND);
+            return;
+        }
+
+        // 2. Wrap for thread-safe bounded sends and register in BUFFERING state BEFORE querying balls
         WebSocketSession decorated = new ConcurrentWebSocketSessionDecorator(rawSession, 2000, 64 * 1024);
         BufferedWsSession buffered = new BufferedWsSession(rawSession.getId(), matchId, decorated);
-
-        // 2. Register in BUFFERING state BEFORE querying DB (zero-gap Buffer-Replay-Switch)
         sessionRegistry.register(matchId, buffered);
 
         int lastSentSeq = since;
+        boolean failed = false;
         try {
-            Match match = matchRepository.findById(matchId).orElse(null);
-            if (match != null) {
-                // 3. Replay missed balls from PostgreSQL in strict seq ASC order
-                List<Ball> missed = ballRepository.findByMatchIdAndSeqGreaterThanOrderBySeqAsc(matchId, since);
-                if (since == 0 && missed.size() > MAX_INITIAL_REPLAY) {
-                    missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
+            // 3. Replay seq > since ASC via the shared MatchService method
+            List<BallDto> missed = matchService.getBallsSince(matchId, since);
+            if (since == 0 && missed.size() > MAX_INITIAL_REPLAY) {
+                missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
+            }
+
+            for (BallDto ball : missed) {
+                ScorecardDto sc = minimalScorecard(ball);
+                Map<String, Object> payload = broadcastListener.buildBallPayload(ball, sc);
+                if (!buffered.sendDirect(new TextMessage(objectMapper.writeValueAsString(payload)))) {
+                    failed = true;
+                    break;
                 }
-
-                Map<String, List<Ball>> inningsHistory = new HashMap<>();
-                for (Ball b : missed) {
-                    String key = b.getMatchCycle() + ":" + b.getInnings();
-                    List<Ball> history = inningsHistory.get(key);
-                    if (history == null) {
-                        history = new ArrayList<>();
-                        // Load prior balls in the same cycle/innings for exact cumulative replay scorecard
-                        List<Ball> fullInnings = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(
-                                matchId, b.getMatchCycle(), b.getInnings());
-                        for (Ball prev : fullInnings) {
-                            if (prev.getSeq() < b.getSeq()) history.add(prev);
-                        }
-                        inningsHistory.put(key, history);
-                    }
-                    history.add(b);
-
-                    Integer target = b.getInnings() == 2
-                            ? ballRepository.sumInningsRuns(matchId, b.getMatchCycle(), (short) 1) + 1
-                            : null;
-                    ScorecardDto sc = scorecardCalculator.calculateScorecard(
-                            match, history, b.getInnings(), target, b.getOverNumber());
-                    BallDto ballDto = scorecardCalculator.toBallDto(
-                            b, new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()));
-
-                    Map<String, Object> event = new LinkedHashMap<>();
-                    event.put("type", "ball");
-                    event.put("seq", b.getSeq());
-                    event.put("matchId", matchId);
-                    event.put("ball", ballDto);
-                    event.put("scorecard", sc);
-
-                    buffered.sendDirect(new TextMessage(objectMapper.writeValueAsString(event)));
-                    lastSentSeq = Math.max(lastSentSeq, b.getSeq());
-                }
+                lastSentSeq = Math.max(lastSentSeq, ball.seq());
             }
         } catch (Exception e) {
             log.warn("Replay error for match {} since {}: {}", matchId, since, e.getMessage());
-        } finally {
-            // 4. Atomic drain, dedupe (discard seq <= lastSentSeq), and switch to LIVE
-            buffered.drainAndGoLive(lastSentSeq);
+            failed = true;
+        }
+
+        // 4 & 5. Drain queued balls skipping seq <= lastSentSeq, then switch atomically to LIVE
+        if (failed) {
+            sessionRegistry.unregister(buffered.getSessionId());
+        } else {
+            buffered.drainAndGoLive(lastSentSeq, () -> sessionRegistry.unregister(buffered.getSessionId()));
+        }
+    }
+
+    private ScorecardDto minimalScorecard(BallDto ball) {
+        BallScorecardSnapshot s = ball.score();
+        int legalBalls = parseLegalBalls(s.overs());
+        return new ScorecardDto(
+                ball.innings(), null, null, s.runs(), s.wickets(),
+                legalBalls, s.overs(), s.runRate(), ball.over(), null, null, null
+        );
+    }
+
+    private int parseLegalBalls(String overs) {
+        if (overs == null || !overs.contains(".")) return 0;
+        String[] parts = overs.split("\\.");
+        return Integer.parseInt(parts[0]) * 6 + Integer.parseInt(parts[1]);
+    }
+
+    private void safeClose(WebSocketSession session, CloseStatus status) {
+        try {
+            if (session.isOpen()) {
+                session.close(status);
+            }
+        } catch (IOException | IllegalStateException ignored) {
         }
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         if ("ping".equalsIgnoreCase(message.getPayload().trim())) {
-            try {
-                session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
-            } catch (Exception ignored) {
-            }
+            sessionRegistry.sendToSession(session.getId(), new TextMessage("{\"type\":\"pong\"}"));
         }
     }
 

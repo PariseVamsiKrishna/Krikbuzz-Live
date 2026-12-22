@@ -6,7 +6,10 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class BufferedWsSession {
@@ -21,6 +24,7 @@ public class BufferedWsSession {
     private final Object lock = new Object();
     private final ConcurrentLinkedQueue<QueuedEvent> buffer = new ConcurrentLinkedQueue<>();
     private final AtomicInteger bufferSize = new AtomicInteger(0);
+    private final AtomicBoolean draining = new AtomicBoolean(false);
     private volatile State state = State.BUFFERING;
 
     public BufferedWsSession(String sessionId, String matchId, WebSocketSession delegate) {
@@ -34,47 +38,81 @@ public class BufferedWsSession {
     public Object getLock() { return lock; }
     public State getState() { return state; }
 
-    public void enqueueLocked(Integer seq, TextMessage message) {
+    public boolean enqueueLocked(Integer seq, TextMessage message) {
         if (bufferSize.get() >= MAX_BUFFER_SIZE) {
+            if (state == State.LIVE) {
+                state = State.CLOSED;
+                buffer.clear();
+                bufferSize.set(0);
+                return false;
+            }
             if (buffer.poll() != null) {
                 bufferSize.decrementAndGet();
             }
         }
         buffer.offer(new QueuedEvent(seq, message));
         bufferSize.incrementAndGet();
+        return true;
     }
 
-    public void drainAndGoLive(int initialLastSentSeq) {
-        synchronized (lock) {
-            if (state == State.CLOSED) {
-                return;
+    public QueuedEvent pollQueued() {
+        QueuedEvent ev = buffer.poll();
+        if (ev != null) {
+            bufferSize.decrementAndGet();
+        }
+        return ev;
+    }
+
+    public boolean hasQueued() { return !buffer.isEmpty(); }
+    public boolean tryStartDrain() { return draining.compareAndSet(false, true); }
+    public void finishDrain() { draining.set(false); }
+
+    public void drainAndGoLive(int initialLastSentSeq, Runnable onFailure) {
+        int lastSentSeq = initialLastSentSeq;
+        while (true) {
+            List<QueuedEvent> batch = new ArrayList<>();
+            synchronized (lock) {
+                if (state == State.CLOSED) {
+                    return;
+                }
+                QueuedEvent event;
+                while ((event = buffer.poll()) != null) {
+                    bufferSize.decrementAndGet();
+                    batch.add(event);
+                }
+                if (batch.isEmpty()) {
+                    state = State.LIVE;
+                    return;
+                }
             }
-            int lastSentSeq = initialLastSentSeq;
-            QueuedEvent event;
-            while ((event = buffer.poll()) != null) {
-                bufferSize.decrementAndGet();
+            for (QueuedEvent event : batch) {
                 if (event.seq() != null && event.seq() <= lastSentSeq) {
                     continue;
                 }
-                sendDirect(event.message());
+                if (!sendDirect(event.message())) {
+                    onFailure.run();
+                    return;
+                }
                 if (event.seq() != null && event.seq() > lastSentSeq) {
                     lastSentSeq = event.seq();
                 }
             }
-            state = State.LIVE;
         }
     }
 
-    public void sendDirect(TextMessage message) {
-        if (!delegate.isOpen()) {
+    public boolean sendDirect(TextMessage message) {
+        if (state == State.CLOSED || !delegate.isOpen()) {
             state = State.CLOSED;
-            return;
+            return false;
         }
         try {
             delegate.sendMessage(message);
+            return true;
         } catch (IOException | IllegalStateException e) {
             log.debug("Dropping slow/closed WS session {}: {}", sessionId, e.getMessage());
             state = State.CLOSED;
+            safeCloseDelegate();
+            return false;
         }
     }
 
@@ -83,6 +121,16 @@ public class BufferedWsSession {
             state = State.CLOSED;
             buffer.clear();
             bufferSize.set(0);
+        }
+        safeCloseDelegate();
+    }
+
+    private void safeCloseDelegate() {
+        try {
+            if (delegate.isOpen()) {
+                delegate.close();
+            }
+        } catch (IOException | IllegalStateException ignored) {
         }
     }
 

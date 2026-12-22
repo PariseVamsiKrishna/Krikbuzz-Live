@@ -4,16 +4,15 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
+  BarChart3,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Home,
-  MessageSquare,
   Radio,
   Search,
   Sparkles,
-  Target,
-  Trophy,
+  Users,
 } from "lucide-react";
 import { FeedFilter, NavView, User } from "@/types/krikbuzz";
 
@@ -25,7 +24,6 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   openOver: number;
-  unreadChat: number;
   matchInnings: number;
   progressPct: number;
   user: User | null;
@@ -49,7 +47,6 @@ export function Sidebar({
   collapsed,
   onToggleCollapse,
   openOver,
-  unreadChat,
   matchInnings,
   progressPct,
   user,
@@ -68,22 +65,17 @@ export function Sidebar({
     badgeKind?: "coral" | "glass";
     hasSubmenu?: boolean;
   }> = [
-    { id: "overview", label: "Overview", icon: Home },
-    { id: "feed", label: "Live Feed", icon: Activity, hasSubmenu: true },
+    { id: "home", label: "Home", icon: Home },
     {
-      id: "predict",
-      label: "Predictions",
-      icon: Target,
+      id: "live",
+      label: "Live",
+      icon: Activity,
       badge: `O${openOver}`,
       badgeKind: "glass",
+      hasSubmenu: true,
     },
-    {
-      id: "chat",
-      label: "Fan Chat",
-      icon: MessageSquare,
-      badge: unreadChat > 0 ? String(unreadChat) : undefined,
-      badgeKind: "coral",
-    },
+    { id: "stats", label: "Stats", icon: BarChart3 },
+    { id: "team", label: "Team", icon: Users },
   ];
 
   const aiItems: Array<{
@@ -91,8 +83,7 @@ export function Sidebar({
     label: string;
     icon: typeof Sparkles;
   }> = [
-    { id: "ask", label: "Ask the Match", icon: Sparkles },
-    { id: "leaderboard", label: "Leaderboard", icon: Trophy },
+    { id: "ask", label: "Ask AI", icon: Sparkles },
     ...(isAdmin ? [{ id: "admin" as NavView, label: "Admin Studio", icon: Radio }] : []),
   ];
 
@@ -133,7 +124,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => {
-            if (item.hasSubmenu && !collapsed && activeView === "feed") {
+            if (item.hasSubmenu && !collapsed && activeView === "live") {
               setFeedOpen((o) => !o);
             } else {
               if (item.hasSubmenu) setFeedOpen(true);
@@ -233,14 +224,14 @@ export function Sidebar({
             >
               <div className="ml-5 mt-1.5 space-y-0.5 border-l border-white/[0.12] pl-3.5">
                 {feedSubItems.map((sub) => {
-                  const subActive = activeView === "feed" && feedFilter === sub.id;
+                  const subActive = activeView === "live" && feedFilter === sub.id;
                   return (
                     <button
                       key={sub.id}
                       type="button"
                       onClick={() => {
                         onSelectFeedFilter(sub.id);
-                        onSelectView("feed");
+                        onSelectView("live");
                       }}
                       className={`block w-full rounded-lg px-2 py-1.5 text-left text-xs transition ${
                         subActive

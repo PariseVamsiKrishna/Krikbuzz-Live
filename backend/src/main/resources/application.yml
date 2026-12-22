@@ -42,6 +42,9 @@ spring:
     exclude:
       - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
 
+ws:
+  require-auth: ${WS_REQUIRE_AUTH:false}
+
 app:
   jwt:
     secret: ${JWT_SECRET:krikbuzz-live-dev-secret-key-please-override-in-production-2026}
@@ -57,6 +60,7 @@ app:
   match:
     demo-id: ${DEMO_MATCH_ID:demo}
     overs-per-innings: ${OVERS_PER_INNINGS:5}
+    seed-sample-balls: ${SEED_SAMPLE_BALLS:true}
   simulator:
     enabled: ${SIMULATOR_ENABLED:true}
     rate-ms: ${SIMULATOR_RATE_MS:3000}

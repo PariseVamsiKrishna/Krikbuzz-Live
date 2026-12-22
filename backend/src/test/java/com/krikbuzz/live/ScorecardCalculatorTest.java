@@ -1,9 +1,9 @@
 package com.krikbuzz.live;
 
-import com.krikbuzz.live.match.Ball;
-import com.krikbuzz.live.match.Match;
-import com.krikbuzz.live.match.ScorecardCalculator;
-import com.krikbuzz.live.match.dto.ScorecardDto;
+import com.krikbuzz.live.dto.ScorecardDto;
+import com.krikbuzz.live.entity.Ball;
+import com.krikbuzz.live.entity.Match;
+import com.krikbuzz.live.service.ScorecardCalculator;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -46,6 +46,11 @@ class ScorecardCalculatorTest {
         assertEquals("0.5", calc.formatOvers(5));
         assertEquals("1.0", calc.formatOvers(6));
         assertEquals("3.2", calc.formatOvers(20));
+        assertEquals("7.3", calc.formatOvers(45));
+        assertEquals(9.07, calc.calculateRunRate(68, 45));
+        assertEquals("0.0", calc.formatOvers(0));
+        assertEquals(0.0, calc.calculateRunRate(0, 0));
+        assertEquals(0.0, calc.calculateRunRate(2, 0));
 
         Match match = new Match("demo", "IND", "AUS", "LIVE", (short) 1, 1, 1, 0, Instant.now());
         List<Ball> fiveLegal = List.of(

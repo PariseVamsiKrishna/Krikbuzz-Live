@@ -1,6 +1,7 @@
 package com.krikbuzz.live.simulator;
 
-import com.krikbuzz.live.match.Ball;
+import com.krikbuzz.live.dto.SimulateBallRequest;
+import com.krikbuzz.live.entity.Ball;
 import org.springframework.stereotype.Component;
 
 import java.util.List;

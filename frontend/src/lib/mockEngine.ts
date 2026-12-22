@@ -683,10 +683,95 @@ export function answerMockQuestion(state: MockEngineState, question: string): st
     const sixes = state.inningsBalls.filter((b) => b.runsBatter === 6).length;
     return `There have been ${fours} four(s) and ${sixes} six(es) in Innings ${state.innings}.`;
   }
-  if (q.includes("score") || q.includes("run rate") || q.includes("status")) {
-    return `${sc.battingTeam} are ${sc.runs}/${sc.wickets} in ${sc.overs} overs (CRR ${sc.runRate})${
+  if (q.includes("venue") || q.includes("stadium") || q.includes("where")) {
+    return state.venue
+      ? `This match is being played at ${state.venue}.`
+      : MOCK_REFUSAL;
+  }
+  if (q.includes("toss")) {
+    return state.tossInfo ? `Toss update: ${state.tossInfo}.` : MOCK_REFUSAL;
+  }
+  if (q.includes("team") || q.includes("squad") || q.includes("player") || q.includes("playing")) {
+    return `${state.teamA}: ${state.teamASquad.join(", ") || "TBD"}. ${state.teamB}: ${
+      state.teamBSquad.join(", ") || "TBD"
+    }.`;
+  }
+  if (q.includes("score") || q.includes("run rate") || q.includes("status") || q.includes("summary") || q.includes("explain")) {
+    return `${state.teamA} vs ${state.teamB} (${state.status})${
+      state.venue ? ` at ${state.venue}` : ""
+    }: ${sc.battingTeam} are ${sc.runs}/${sc.wickets} in ${sc.overs} overs (CRR ${sc.runRate})${
       sc.target ? `, chasing target ${sc.target}.` : "."
     }`;
   }
   return MOCK_REFUSAL;
+}
+
+export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
+  if (!map.has("demo")) {
+    const liveDemo = createInitialMockState("demo");
+    liveDemo.teamA = "India";
+    liveDemo.teamB = "Australia";
+    liveDemo.battingFirstTeam = "India";
+    liveDemo.tossInfo = "India won the toss and elected to bat";
+    map.set("demo", liveDemo);
+  }
+  if (!map.has("eng-vs-nz")) {
+    map.set(
+      "eng-vs-nz",
+      createInitialMockState("eng-vs-nz", {
+        id: "eng-vs-nz",
+        teamA: "England",
+        teamB: "New Zealand",
+        battingFirst: "England",
+        oversPerInnings: 20,
+        venue: "Lord's, London",
+        tossInfo: "Toss scheduled 30 mins before start",
+        mode: "MANUAL",
+        status: "UPCOMING",
+        teamASquad: [
+          "J. Buttler", "P. Salt", "W. Jacks", "J. Root", "H. Brook",
+          "L. Livingstone", "M. Ali", "S. Curran", "J. Archer", "A. Rashid", "M. Wood",
+        ],
+        teamBSquad: [
+          "D. Conway", "F. Allen", "K. Williamson", "R. Ravindra", "D. Mitchell",
+          "G. Phillips", "M. Santner", "T. Southee", "T. Boult", "L. Ferguson", "M. Henry",
+        ],
+      })
+    );
+  }
+  if (!map.has("sa-vs-pak")) {
+    const done = createInitialMockState("sa-vs-pak", {
+      id: "sa-vs-pak",
+      teamA: "South Africa",
+      teamB: "Pakistan",
+      battingFirst: "South Africa",
+      oversPerInnings: 5,
+      venue: "Wanderers, Johannesburg",
+      tossInfo: "South Africa won the toss and opted to bat",
+      mode: "MANUAL",
+      status: "LIVE",
+      teamASquad: [
+        "Q. de Kock", "R. Hendricks", "A. Markram", "H. Klaasen", "D. Miller",
+        "T. Stubbs", "M. Jansen", "K. Maharaj", "K. Rabada", "A. Nortje", "T. Shamsi",
+      ],
+      teamBSquad: [
+        "M. Rizwan", "B. Azam", "F. Zaman", "U. Khan", "I. Ahmed",
+        "S. Khan", "I. Wasim", "S. Afridi", "N. Shah", "H. Rauf", "A. Ahmed",
+      ],
+    });
+    const scripted: SimulateBallPayload[] = [
+      { runsBatter: 4, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
+      { runsBatter: 6, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
+      { runsBatter: 1, extraType: "NONE", batterName: "Q. de Kock", bowlerName: "S. Afridi" },
+      { runsBatter: 0, extraType: "NONE", isWicket: true, wicketType: "BOWLED", batterName: "R. Hendricks", bowlerName: "N. Shah" },
+      { runsBatter: 4, extraType: "NONE", batterName: "A. Markram", bowlerName: "N. Shah" },
+      { runsBatter: 6, extraType: "NONE", batterName: "A. Markram", bowlerName: "H. Rauf" },
+    ];
+    for (const ball of scripted) {
+      stepMockDelivery(done, ball, false);
+    }
+    done.status = "COMPLETED";
+    done.simulatorPaused = true;
+    map.set("sa-vs-pak", done);
+  }
 }

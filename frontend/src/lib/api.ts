@@ -1,9 +1,9 @@
 import {
   AuthResponse,
   Ball,
-  ChatMessage,
   CreateMatchPayload,
   LeaderboardEntry,
+  MatchContextPayload,
   MatchData,
   Prediction,
   Scorecard,
@@ -89,16 +89,6 @@ export const api = {
       4500
     ),
 
-  getChat: (matchId: string) =>
-    request<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat`, {}, null, 4500),
-
-  postChat: (matchId: string, text: string, token: string) =>
-    request<{ message: ChatMessage }>(
-      `/api/matches/${matchId}/chat`,
-      { method: "POST", body: JSON.stringify({ text }) },
-      token
-    ),
-
   placePrediction: (
     matchId: string,
     payload: { innings: number; over: number; bucket: "0-5" | "6-10" | "11+" },
@@ -117,10 +107,15 @@ export const api = {
       token
     ),
 
-  askMatch: (matchId: string, question: string, token: string) =>
+  askMatch: (
+    matchId: string,
+    question: string,
+    token: string,
+    matchContext?: MatchContextPayload
+  ) =>
     request<{ answer: string }>(
       `/api/matches/${matchId}/ask`,
-      { method: "POST", body: JSON.stringify({ question }) },
+      { method: "POST", body: JSON.stringify({ question, matchContext }) },
       token
     ),
 

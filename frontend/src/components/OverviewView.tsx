@@ -365,18 +365,18 @@ export function OverviewView({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onNavigate("feed")}
+              onClick={() => onNavigate("live")}
               className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
             >
-              Full Feed
+              Live Commentary
               <ArrowRight className="h-3 w-3" />
             </button>
             <button
               type="button"
-              onClick={() => onNavigate("predict")}
+              onClick={() => onNavigate("ask")}
               className="cta-white rounded-full px-3 py-1 text-[11px] font-semibold transition hover:brightness-95"
             >
-              Predict Over {currentOver + 1}
+              Ask AI
             </button>
           </div>
         </div>
@@ -420,6 +420,85 @@ export function OverviewView({
           )}
         </div>
       </motion.div>
+
+      {/* Full Batting & Bowling Stats */}
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+        <div className="glass-card overflow-x-auto rounded-[24px] p-4 sm:p-5">
+          <h2 className="mb-3 text-[14px] font-semibold text-white">
+            Batting Stats{scorecard?.battingTeam ? ` · ${scorecard.battingTeam}` : ""}
+          </h2>
+          {!scorecard?.batters || scorecard.batters.length === 0 ? (
+            <p className="py-4 text-center text-xs text-zinc-500">No batting stats recorded yet.</p>
+          ) : (
+            <table className="w-full min-w-[320px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <th className="pb-2 font-semibold">Batter</th>
+                  <th className="pb-2 text-right font-semibold">R</th>
+                  <th className="pb-2 text-right font-semibold">B</th>
+                  <th className="pb-2 text-right font-semibold">4s</th>
+                  <th className="pb-2 text-right font-semibold">6s</th>
+                  <th className="pb-2 text-right font-semibold">SR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06] tabular-nums">
+                {scorecard.batters.map((bat) => (
+                  <tr key={bat.name}>
+                    <td className="py-2 pr-2">
+                      <span className={bat.out ? "text-zinc-400" : "font-medium text-white"}>
+                        {bat.name}
+                        {!bat.out && <span className="ml-1 text-emerald-400">*</span>}
+                      </span>
+                      {bat.out && bat.wicketType && (
+                        <span className="ml-1.5 text-[10px] uppercase text-zinc-500">
+                          {bat.wicketType.replace("_", " ")}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 text-right font-semibold text-white">{bat.runs}</td>
+                    <td className="py-2 text-right text-zinc-400">{bat.balls}</td>
+                    <td className="py-2 text-right text-zinc-400">{bat.fours}</td>
+                    <td className="py-2 text-right text-zinc-400">{bat.sixes}</td>
+                    <td className="py-2 text-right text-zinc-300">{bat.strikeRate.toFixed(1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="glass-card overflow-x-auto rounded-[24px] p-4 sm:p-5">
+          <h2 className="mb-3 text-[14px] font-semibold text-white">
+            Bowling Stats{scorecard?.bowlingTeam ? ` · ${scorecard.bowlingTeam}` : ""}
+          </h2>
+          {!scorecard?.bowlers || scorecard.bowlers.length === 0 ? (
+            <p className="py-4 text-center text-xs text-zinc-500">No bowling stats recorded yet.</p>
+          ) : (
+            <table className="w-full min-w-[300px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <th className="pb-2 font-semibold">Bowler</th>
+                  <th className="pb-2 text-right font-semibold">O</th>
+                  <th className="pb-2 text-right font-semibold">R</th>
+                  <th className="pb-2 text-right font-semibold">W</th>
+                  <th className="pb-2 text-right font-semibold">Econ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06] tabular-nums">
+                {scorecard.bowlers.map((bo) => (
+                  <tr key={bo.name}>
+                    <td className="py-2 pr-2 font-medium text-white">{bo.name}</td>
+                    <td className="py-2 text-right text-zinc-400">{bo.overs}</td>
+                    <td className="py-2 text-right text-zinc-300">{bo.runs}</td>
+                    <td className="py-2 text-right font-semibold text-white">{bo.wickets}</td>
+                    <td className="py-2 text-right text-zinc-300">{bo.economy.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

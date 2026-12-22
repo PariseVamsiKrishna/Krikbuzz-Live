@@ -1,24 +1,23 @@
 "use client";
 
-import { Activity, Home, MessageSquare, Radio, Sparkles, Target } from "lucide-react";
+import { Activity, BarChart3, Home, Radio, Sparkles, Users } from "lucide-react";
 import { NavView } from "@/types/krikbuzz";
 
 interface MobileNavProps {
   activeView: NavView;
   onSelectView: (view: NavView) => void;
-  unreadChat: number;
   isAdmin?: boolean;
 }
 
 const BASE_ITEMS: Array<{ id: NavView; label: string; icon: typeof Home }> = [
-  { id: "overview", label: "Overview", icon: Home },
-  { id: "feed", label: "Feed", icon: Activity },
-  { id: "predict", label: "Predict", icon: Target },
-  { id: "chat", label: "Chat", icon: MessageSquare },
+  { id: "home", label: "Home", icon: Home },
+  { id: "live", label: "Live", icon: Activity },
+  { id: "stats", label: "Stats", icon: BarChart3 },
+  { id: "team", label: "Team", icon: Users },
   { id: "ask", label: "Ask AI", icon: Sparkles },
 ];
 
-export function MobileNav({ activeView, onSelectView, unreadChat, isAdmin = false }: MobileNavProps) {
+export function MobileNav({ activeView, onSelectView, isAdmin = false }: MobileNavProps) {
   const items = isAdmin
     ? [...BASE_ITEMS, { id: "admin" as NavView, label: "Admin", icon: Radio }]
     : BASE_ITEMS;
@@ -29,7 +28,7 @@ export function MobileNav({ activeView, onSelectView, unreadChat, isAdmin = fals
     >
       {items.map((item) => {
         const Icon = item.icon;
-        const active = activeView === item.id || (item.id === "predict" && activeView === "leaderboard");
+        const active = activeView === item.id;
         return (
           <button
             key={item.id}
@@ -40,14 +39,7 @@ export function MobileNav({ activeView, onSelectView, unreadChat, isAdmin = fals
               active ? "bg-white text-zinc-950 shadow-[0_4px_16px_rgba(255,255,255,0.22)]" : "text-zinc-400"
             }`}
           >
-            <span className="relative">
-              <Icon className="h-4 w-4" strokeWidth={active ? 2.3 : 1.8} />
-              {item.id === "chat" && unreadChat > 0 && !active && (
-                <span className="tabular-nums absolute -right-2 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-500 px-0.5 text-[8px] font-bold text-white">
-                  {unreadChat}
-                </span>
-              )}
-            </span>
+            <Icon className="h-4 w-4" strokeWidth={active ? 2.3 : 1.8} />
             <span>{item.label}</span>
           </button>
         );

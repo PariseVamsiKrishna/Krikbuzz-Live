@@ -163,14 +163,43 @@ export interface ChatMessage {
 
 export type ConnectionState = "live" | "mock" | "reconnecting" | "offline";
 
-export type NavView =
-  | "overview"
-  | "feed"
-  | "predict"
-  | "chat"
-  | "ask"
-  | "leaderboard"
-  | "admin";
+export interface MatchContextPayload {
+  matchId: string;
+  teamA: string;
+  teamB: string;
+  status: string;
+  venue: string | null;
+  tossInfo: string | null;
+  oversPerInnings: number;
+  innings: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  score: {
+    runs: number;
+    wickets: number;
+    overs: string;
+    runRate: number;
+    target: number | null;
+  };
+  teamASquad: string[];
+  teamBSquad: string[];
+  batters: BatterStat[];
+  bowlers: BowlerStat[];
+  recentBalls: Array<{
+    seq: number;
+    over: number;
+    ballInOver: number;
+    batter: string;
+    bowler: string;
+    runsBatter: number;
+    runsExtra: number;
+    extraType: string;
+    isWicket: boolean;
+    commentary: string | null;
+  }>;
+}
+
+export type NavView = "home" | "live" | "stats" | "team" | "ask" | "admin";
 
 export type FeedFilter = "all" | "highlights" | "summary";
 
