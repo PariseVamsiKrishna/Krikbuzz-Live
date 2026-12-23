@@ -52,7 +52,7 @@ app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://*.vercel.app}
   redis:
-    enabled: ${REDIS_ENABLED:true}
+    enabled: ${REDIS_ENABLED:false}
   admin:
     email: ${ADMIN_EMAIL:admin@krikbuzz.live}
     password: ${ADMIN_PASSWORD:Admin@12345}
@@ -60,9 +60,10 @@ app:
   match:
     demo-id: ${DEMO_MATCH_ID:demo}
     overs-per-innings: ${OVERS_PER_INNINGS:5}
-    seed-sample-balls: ${SEED_SAMPLE_BALLS:true}
+    seed-demo: ${SEED_DEMO_MATCH:false}
+    seed-sample-balls: ${SEED_SAMPLE_BALLS:false}
   simulator:
-    enabled: ${SIMULATOR_ENABLED:true}
+    enabled: ${SIMULATOR_ENABLED:false}
     rate-ms: ${SIMULATOR_RATE_MS:3000}
     overs-per-innings: ${SIMULATOR_OVERS_PER_INNINGS:5}
     match-id: ${SIMULATOR_MATCH_ID:demo}

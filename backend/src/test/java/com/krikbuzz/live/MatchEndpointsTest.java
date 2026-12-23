@@ -140,6 +140,9 @@ class MatchEndpointsTest {
 
         mockMvc.perform(get("/api/matches/does-not-exist/balls").param("since", "2"))
                 .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

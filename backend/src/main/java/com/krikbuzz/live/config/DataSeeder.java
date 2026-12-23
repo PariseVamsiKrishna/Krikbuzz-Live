@@ -34,6 +34,7 @@ public class DataSeeder implements ApplicationRunner {
     private final String adminPassword;
     private final String adminName;
     private final String demoMatchId;
+    private final boolean seedDemoMatch;
     private final boolean seedSampleBalls;
 
     public DataSeeder(
@@ -46,7 +47,8 @@ public class DataSeeder implements ApplicationRunner {
             @Value("${app.admin.password}") String adminPassword,
             @Value("${app.admin.name}") String adminName,
             @Value("${app.match.demo-id}") String demoMatchId,
-            @Value("${app.match.seed-sample-balls:true}") boolean seedSampleBalls
+            @Value("${app.match.seed-demo:false}") boolean seedDemoMatch,
+            @Value("${app.match.seed-sample-balls:false}") boolean seedSampleBalls
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
@@ -57,38 +59,41 @@ public class DataSeeder implements ApplicationRunner {
         this.adminPassword = adminPassword;
         this.adminName = adminName;
         this.demoMatchId = demoMatchId;
+        this.seedDemoMatch = seedDemoMatch;
         this.seedSampleBalls = seedSampleBalls;
     }
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        Match demo = matchRepository.findById(demoMatchId).orElseGet(() -> {
-            Match created = matchRepository.save(new Match(
-                    demoMatchId, "India", "Australia", "LIVE", (short) 1, 1, 1, 0, Instant.now()));
-            log.info("Seeded live demo match '{}': India vs Australia", demoMatchId);
-            return created;
-        });
+        if (seedDemoMatch) {
+            Match demo = matchRepository.findById(demoMatchId).orElseGet(() -> {
+                Match created = matchRepository.save(new Match(
+                        demoMatchId, "India", "Australia", "LIVE", (short) 1, 1, 1, 0, Instant.now()));
+                log.info("Seeded live demo match '{}': India vs Australia", demoMatchId);
+                return created;
+            });
 
-        // shortcut: sample balls are skipped when disabled (e.g. legacy tests expecting empty demo) or once any ball exists
-        if (seedSampleBalls && ballRepository.countByMatchId(demoMatchId) == 0) {
-            Instant base = Instant.now();
-            List<Ball> samples = List.of(
-                    sampleBall(demo, 1, 1, 1, true, 4, 0, "NONE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", "Cracked through extra cover for four!", base),
-                    sampleBall(demo, 2, 1, 2, false, 0, 1, "WIDE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", "Drifts down leg, called wide.", base.plusSeconds(20)),
-                    sampleBall(demo, 3, 1, 2, true, 1, 0, "NONE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", null, base.plusSeconds(40)),
-                    sampleBall(demo, 4, 1, 3, false, 2, 1, "NO_BALL", false, null, null, "S. Gill", "R. Sharma", "M. Starc", "Overstepped! No-ball and two taken.", base.plusSeconds(60)),
-                    sampleBall(demo, 5, 1, 3, true, 0, 0, "NONE", true, "BOWLED", "S. Gill", "S. Gill", "R. Sharma", "M. Starc", "Timbers rattled! Big breakthrough.", base.plusSeconds(80)),
-                    sampleBall(demo, 6, 1, 4, true, 6, 0, "NONE", false, null, null, "V. Kohli", "R. Sharma", "M. Starc", "Lofted cleanly over long-on for six!", base.plusSeconds(100))
-            );
-            ballRepository.saveAll(samples);
-            demo.setLastSeq(samples.size());
-            demo.setCurrentOver(1);
-            demo.setUpdatedAt(base.plusSeconds(100));
-            matchRepository.save(demo);
-            log.info("Seeded {} sample balls for match '{}'", samples.size(), demoMatchId);
+            // shortcut: sample balls are skipped when disabled (e.g. legacy tests expecting empty demo) or once any ball exists
+            if (seedSampleBalls && ballRepository.countByMatchId(demoMatchId) == 0) {
+                Instant base = Instant.now();
+                List<Ball> samples = List.of(
+                        sampleBall(demo, 1, 1, 1, true, 4, 0, "NONE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", "Cracked through extra cover for four!", base),
+                        sampleBall(demo, 2, 1, 2, false, 0, 1, "WIDE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", "Drifts down leg, called wide.", base.plusSeconds(20)),
+                        sampleBall(demo, 3, 1, 2, true, 1, 0, "NONE", false, null, null, "R. Sharma", "S. Gill", "M. Starc", null, base.plusSeconds(40)),
+                        sampleBall(demo, 4, 1, 3, false, 2, 1, "NO_BALL", false, null, null, "S. Gill", "R. Sharma", "M. Starc", "Overstepped! No-ball and two taken.", base.plusSeconds(60)),
+                        sampleBall(demo, 5, 1, 3, true, 0, 0, "NONE", true, "BOWLED", "S. Gill", "S. Gill", "R. Sharma", "M. Starc", "Timbers rattled! Big breakthrough.", base.plusSeconds(80)),
+                        sampleBall(demo, 6, 1, 4, true, 6, 0, "NONE", false, null, null, "V. Kohli", "R. Sharma", "M. Starc", "Lofted cleanly over long-on for six!", base.plusSeconds(100))
+                );
+                ballRepository.saveAll(samples);
+                demo.setLastSeq(samples.size());
+                demo.setCurrentOver(1);
+                demo.setUpdatedAt(base.plusSeconds(100));
+                matchRepository.save(demo);
+                log.info("Seeded {} sample balls for match '{}'", samples.size(), demoMatchId);
+            }
+            statusSyncService.sync(demo);
         }
-        statusSyncService.sync(demo);
 
         String normalizedEmail = adminEmail.trim().toLowerCase(Locale.ROOT);
         if (!userRepository.existsByEmailIgnoreCase(normalizedEmail)) {

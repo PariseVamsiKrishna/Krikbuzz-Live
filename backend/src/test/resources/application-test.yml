@@ -36,4 +36,5 @@ app:
   match:
     demo-id: demo
     overs-per-innings: 5
+    seed-demo: true
     seed-sample-balls: false
