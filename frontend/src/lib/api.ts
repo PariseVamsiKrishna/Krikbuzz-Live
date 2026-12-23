@@ -2,7 +2,9 @@ import {
   AuthResponse,
   Ball,
   CreateMatchPayload,
+  CategoryMatchesPage,
   LeaderboardEntry,
+  MatchCategory,
   MatchContextPayload,
   MatchData,
   Prediction,
@@ -65,7 +67,7 @@ async function request<T>(
       let reason: string | undefined;
       try {
         const data = await res.json();
-        message = data.error || data.message || message;
+        message = data.message || data.error || message;
         reason = data.reason;
       } catch {
         // ignore JSON parse failure
@@ -73,13 +75,27 @@ async function request<T>(
       throw new ApiClientError(res.status, message, reason);
     }
     return res.json();
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    if (controller.signal.aborted) {
+      throw new ApiClientError(408, "Server took too long to respond (it may be waking up). Please try again.");
+    }
+    throw new ApiClientError(0, "Cannot reach the backend server. Check that it is running and allows this site (CORS).");
   } finally {
     clearTimeout(timer);
   }
 }
 
 export const api = {
-  getMatches: () => request<{ matches: MatchData[] }>("/api/matches", {}, null, 4500),
+  getMatches: () => request<{ matches: MatchData[] }>("/api/matches", {}, null, 15000),
+
+  getMatchesByCategory: (category: MatchCategory, page = 0, size = 6) =>
+    request<CategoryMatchesPage>(
+      `/api/matches/category/${encodeURIComponent(category)}?page=${page}&size=${size}`,
+      {},
+      null,
+      15000
+    ),
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(
@@ -158,14 +174,24 @@ export const api = {
     ),
 
   signup: (email: string, password: string, name: string) =>
-    request<AuthResponse>("/api/auth/signup", {
-      method: "POST",
-      body: JSON.stringify({ email, password, name }),
-    }),
+    request<AuthResponse>(
+      "/api/auth/signup",
+      {
+        method: "POST",
+        body: JSON.stringify({ email, password, name }),
+      },
+      null,
+      60000
+    ),
 
   login: (email: string, password: string) =>
-    request<AuthResponse>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    }),
+    request<AuthResponse>(
+      "/api/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      },
+      null,
+      60000
+    ),
 };

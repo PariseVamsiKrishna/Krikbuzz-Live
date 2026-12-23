@@ -18,7 +18,17 @@ import { Sidebar } from "@/components/Sidebar";
 import { TeamView } from "@/components/TeamView";
 import { useMatchSocket } from "@/hooks/useMatchSocket";
 import { TOTAL_LEGAL_BALLS } from "@/lib/mockEngine";
-import { AuthResponse, Ball, FeedFilter, NavView, User } from "@/types/krikbuzz";
+import {
+  AuthResponse,
+  Ball,
+  CategoryMatchesPage,
+  FeedFilter,
+  MatchCategory,
+  NavView,
+  User,
+} from "@/types/krikbuzz";
+
+const BOARD_PAGE_SIZE = 6;
 
 const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   home: { title: "Matches", desc: "Live, upcoming and completed matches" },
@@ -26,7 +36,7 @@ const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   stats: { title: "Stats", desc: "Match charts, batting & bowling scorecards" },
   team: { title: "Team", desc: "Squads and playing lineups" },
   ask: { title: "Ask AI", desc: "Live match context synced for grounded explanations" },
-  admin: { title: "Admin Studio", desc: "Create matches, score live & broadcast commentary" },
+  admin: { title: "Admin Studio", desc: "Schedule matches, run toss & score ball-by-ball" },
 };
 
 function readStoredAuth(): { token: string; user: User } | null {
@@ -138,6 +148,11 @@ function AuthenticatedMatchCentre({
   // Start on Matches Board (no match selected) immediately after login
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<NavView>("home");
+  const [boardCategory, setBoardCategory] = useState<MatchCategory>("live");
+  const [boardPage, setBoardPage] = useState(0);
+  const [boardData, setBoardData] = useState<CategoryMatchesPage | null>(null);
+  const [boardLoading, setBoardLoading] = useState(true);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -204,6 +219,7 @@ function AuthenticatedMatchCentre({
     submitPrediction,
     refreshMyPredictions,
     refreshAdminMatches,
+    fetchCategoryPage,
     askMatch,
     simulateNextBall,
     createMatch,
@@ -278,9 +294,56 @@ function AuthenticatedMatchCentre({
     }
   }
 
+  const isBoard = selectedMatchId === null && activeView !== "admin";
+
+  const loadBoardPage = useCallback(
+    async (category: MatchCategory, page: number) => {
+      setBoardLoading(true);
+      setBoardError(null);
+      try {
+        const res = await fetchCategoryPage(category, page, BOARD_PAGE_SIZE);
+        setBoardData(res);
+      } catch {
+        setBoardError("Backend is waking up or unreachable. Please click Retry.");
+      } finally {
+        setBoardLoading(false);
+      }
+    },
+    [fetchCategoryPage]
+  );
+
+  useEffect(() => {
+    if (!isBoard) return;
+    let cancelled = false;
+    setBoardLoading(true);
+    setBoardError(null);
+    fetchCategoryPage(boardCategory, boardPage, BOARD_PAGE_SIZE)
+      .then((res) => {
+        if (!cancelled) setBoardData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setBoardError("Backend is waking up or unreachable. Please click Retry.");
+      })
+      .finally(() => {
+        if (!cancelled) setBoardLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isBoard, boardCategory, boardPage, fetchCategoryPage]);
+
+  function handleChangeBoardCategory(next: MatchCategory) {
+    setBoardCategory(next);
+    setBoardPage(0);
+  }
+
+  function handleRetryBoard() {
+    loadBoardPage(boardCategory, boardPage);
+    if (connectionState === "offline") retry();
+  }
+
   const meta = VIEW_META[activeView];
   const lastSix = balls.slice(0, 6).reverse();
-  const isBoard = selectedMatchId === null && activeView !== "admin";
 
   // Initial post-login Matches Board (no match dashboard shown yet)
   if (isBoard) {
@@ -321,10 +384,23 @@ function AuthenticatedMatchCentre({
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100"
+                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium ${
+                  boardError || connectionState === "offline"
+                    ? "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                    : "border-white/15 bg-white/[0.05] text-zinc-100"
+                }`}
               >
-                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-                {connectionState === "mock" ? "Demo Data" : "Connected"}
+                {boardError || connectionState === "offline" ? (
+                  <>
+                    <WifiOff className="h-3.5 w-3.5" />
+                    Offline
+                  </>
+                ) : (
+                  <>
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                    {connectionState === "mock" ? "Demo Data" : "Connected"}
+                  </>
+                )}
               </span>
 
               {user.role === "admin" && (
@@ -349,7 +425,16 @@ function AuthenticatedMatchCentre({
             </div>
           </header>
 
-          <MatchesBoardView matches={matches} loading={loading} onSelectMatch={openMatch} />
+          <MatchesBoardView
+            category={boardCategory}
+            onChangeCategory={handleChangeBoardCategory}
+            data={boardData}
+            loading={boardLoading}
+            error={boardError}
+            onRetry={handleRetryBoard}
+            onPageChange={setBoardPage}
+            onSelectMatch={openMatch}
+          />
         </main>
 
         <AuthModal
@@ -389,16 +474,22 @@ function AuthenticatedMatchCentre({
                 {meta.title}
               </h1>
               <p aria-live="polite" className="mt-0.5 truncate text-xs text-zinc-400">
-                {match?.venue || match?.id || "Match"} · {match?.teamA || "Team A"} vs{" "}
-                {match?.teamB || "Team B"} · Innings {currentInnings}
-                <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
-                  ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
-                </span>
+                {activeView === "admin" ? (
+                  meta.desc
+                ) : (
+                  <>
+                    {match?.venue || match?.id || "Match"} · {match?.teamA || "Team A"} vs{" "}
+                    {match?.teamB || "Team B"} · Innings {currentInnings}
+                    <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
+                      ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
+                    </span>
+                  </>
+                )}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {selectedMatchId && (
+              {selectedMatchId && activeView !== "admin" && (
                 <MatchSwitcher
                   matches={matches}
                   selectedMatchId={selectedMatchId}
@@ -460,7 +551,7 @@ function AuthenticatedMatchCentre({
                 <UserIcon className="h-4 w-4" />
               </button>
 
-              {user.role === "admin" && selectedMatchId && (
+              {user.role === "admin" && selectedMatchId && activeView !== "admin" && (
                 <button
                   type="button"
                   onClick={handleSimulate}

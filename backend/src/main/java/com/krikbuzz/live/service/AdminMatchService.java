@@ -27,6 +27,7 @@ public class AdminMatchService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final MatchService matchService;
+    private final MatchStatusSyncService statusSyncService;
     private final BallCommentaryService commentaryService;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -35,6 +36,7 @@ public class AdminMatchService {
             MatchRepository matchRepository,
             BallRepository ballRepository,
             MatchService matchService,
+            MatchStatusSyncService statusSyncService,
             BallCommentaryService commentaryService,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper
@@ -42,6 +44,7 @@ public class AdminMatchService {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.matchService = matchService;
+        this.statusSyncService = statusSyncService;
         this.commentaryService = commentaryService;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -114,6 +117,7 @@ public class AdminMatchService {
         match.setCreatedBy(principal != null ? principal.userId() : null);
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
+        statusSyncService.sync(match);
 
         return matchService.toMatchDto(match);
     }
@@ -159,6 +163,7 @@ public class AdminMatchService {
         }
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
+        statusSyncService.sync(match);
 
         eventPublisher.publishEvent(new MatchStatusUpdatedEvent(
                 match.getId(), match.getStatus(), match.getTossInfo(), match.getVenue(), match.isSimulatorPaused()));

@@ -309,5 +309,47 @@ class AdminMatchContractTest {
                     "Admin endpoint must exclude completed matches, found: " + status);
             assertNotEquals("one-over-test", m.get("id").asText());
         }
+
+        // Verify completed match moved to completed_matches table via paginated category API
+        ResponseEntity<String> completedPage = restTemplate.getForEntity(
+                "/api/matches/category/completed?page=0&size=5", String.class);
+        assertEquals(HttpStatus.OK, completedPage.getStatusCode());
+        JsonNode cp = objectMapper.readTree(completedPage.getBody());
+        assertEquals("completed", cp.get("category").asText());
+        assertTrue(cp.get("totalElements").asLong() >= 1);
+        assertTrue(cp.get("matches").toString().contains("one-over-test"));
+
+        // Create UPCOMING match -> lands in upcoming_matches -> toss moves it to live_matches
+        ResponseEntity<String> upRes = restTemplate.exchange(
+                "/api/admin/matches", HttpMethod.POST,
+                new HttpEntity<>(Map.of(
+                        "id", "cat-flow-test",
+                        "teamA", "England",
+                        "teamB", "Australia",
+                        "battingFirst", "England",
+                        "oversPerInnings", 5,
+                        "mode", "MANUAL",
+                        "status", "UPCOMING"
+                ), adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.CREATED, upRes.getStatusCode());
+        JsonNode upPage = objectMapper.readTree(restTemplate.getForEntity(
+                "/api/matches/category/upcoming?page=0&size=5", String.class).getBody());
+        assertTrue(upPage.get("matches").toString().contains("cat-flow-test"));
+
+        assertEquals(200, patchJson("/api/admin/matches/cat-flow-test", adminToken,
+                Map.of("status", "LIVE", "battingFirst", "Australia", "tossInfo", "Australia chose to bat")).statusCode());
+        JsonNode upAfterToss = objectMapper.readTree(restTemplate.getForEntity(
+                "/api/matches/category/upcoming?page=0&size=5", String.class).getBody());
+        assertFalse(upAfterToss.get("matches").toString().contains("cat-flow-test"));
+        JsonNode liveAfterToss = objectMapper.readTree(restTemplate.getForEntity(
+                "/api/matches/category/live?page=0&size=1", String.class).getBody());
+        assertEquals(1, liveAfterToss.get("size").asInt());
+        assertTrue(liveAfterToss.get("counts").get("live").asLong() >= 1);
+
+        // Invalid category -> 400
+        assertEquals(HttpStatus.BAD_REQUEST, restTemplate.getForEntity(
+                "/api/matches/category/invalid", String.class).getStatusCode());
     }
 }

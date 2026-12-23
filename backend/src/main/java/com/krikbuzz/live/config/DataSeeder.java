@@ -6,6 +6,7 @@ import com.krikbuzz.live.entity.User;
 import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.repository.UserRepository;
+import com.krikbuzz.live.service.MatchStatusSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,6 +27,7 @@ public class DataSeeder implements ApplicationRunner {
 
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
+    private final MatchStatusSyncService statusSyncService;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final String adminEmail;
@@ -37,6 +39,7 @@ public class DataSeeder implements ApplicationRunner {
     public DataSeeder(
             MatchRepository matchRepository,
             BallRepository ballRepository,
+            MatchStatusSyncService statusSyncService,
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             @Value("${app.admin.email}") String adminEmail,
@@ -47,6 +50,7 @@ public class DataSeeder implements ApplicationRunner {
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
+        this.statusSyncService = statusSyncService;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.adminEmail = adminEmail;
@@ -84,6 +88,7 @@ public class DataSeeder implements ApplicationRunner {
             matchRepository.save(demo);
             log.info("Seeded {} sample balls for match '{}'", samples.size(), demoMatchId);
         }
+        statusSyncService.sync(demo);
 
         String normalizedEmail = adminEmail.trim().toLowerCase(Locale.ROOT);
         if (!userRepository.existsByEmailIgnoreCase(normalizedEmail)) {

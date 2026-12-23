@@ -166,6 +166,20 @@ export interface LeaderboardEntry {
   totalPredictions: number;
 }
 
+export type MatchCategory = "live" | "upcoming" | "completed";
+
+export interface CategoryMatchesPage {
+  category: MatchCategory;
+  matches: MatchData[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+  counts: Record<MatchCategory, number>;
+}
+
 export type ConnectionState = "live" | "mock" | "reconnecting" | "offline";
 
 export interface MatchContextPayload {

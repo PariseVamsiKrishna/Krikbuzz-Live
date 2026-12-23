@@ -29,6 +29,7 @@ public class BallIngestionService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final ScorecardCalculator scorecardCalculator;
+    private final MatchStatusSyncService statusSyncService;
     private final CricketStateMachine stateMachine;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -40,6 +41,7 @@ public class BallIngestionService {
             MatchRepository matchRepository,
             BallRepository ballRepository,
             ScorecardCalculator scorecardCalculator,
+            MatchStatusSyncService statusSyncService,
             CricketStateMachine stateMachine,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper,
@@ -48,6 +50,7 @@ public class BallIngestionService {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
+        this.statusSyncService = statusSyncService;
         this.stateMachine = stateMachine;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -153,6 +156,7 @@ public class BallIngestionService {
         }
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
+        statusSyncService.sync(match);
 
         BallDto ballDto = scorecardCalculator.toBallDto(
                 ball, new BallScorecardSnapshot(rawSc.runs(), rawSc.wickets(), rawSc.overs(), rawSc.runRate()));

@@ -5,6 +5,7 @@ import com.krikbuzz.live.dto.MatchDto;
 import com.krikbuzz.live.dto.SimulateBallRequest;
 import com.krikbuzz.live.service.BallIngestionService;
 import com.krikbuzz.live.service.MatchService;
+import com.krikbuzz.live.service.MatchStatusSyncService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -18,16 +19,31 @@ import java.util.Map;
 @RequestMapping("/api/matches")
 public class MatchController {
     private final MatchService matchService;
+    private final MatchStatusSyncService statusSyncService;
     private final BallIngestionService ballIngestionService;
 
-    public MatchController(MatchService matchService, BallIngestionService ballIngestionService) {
+    public MatchController(
+            MatchService matchService,
+            MatchStatusSyncService statusSyncService,
+            BallIngestionService ballIngestionService
+    ) {
         this.matchService = matchService;
+        this.statusSyncService = statusSyncService;
         this.ballIngestionService = ballIngestionService;
     }
 
     @GetMapping
     public Map<String, List<MatchDto>> listMatches() {
         return Map.of("matches", matchService.getAllMatches());
+    }
+
+    @GetMapping("/category/{category}")
+    public Map<String, Object> listMatchesByCategory(
+            @PathVariable("category") String category,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "6") int size
+    ) {
+        return statusSyncService.getCategoryPage(category, page, size);
     }
 
     @GetMapping("/{id}/balls")

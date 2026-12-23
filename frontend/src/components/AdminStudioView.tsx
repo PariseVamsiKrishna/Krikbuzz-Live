@@ -660,15 +660,17 @@ export function AdminStudioView({
         <div
           role="tablist"
           aria-label="Admin workflow"
-          className="inline-flex gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
+          className="flex flex-wrap items-center gap-3 sm:gap-4"
         >
           <button
             type="button"
             role="tab"
             aria-selected={tab === "create"}
             onClick={() => setTab("create")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-              tab === "create" ? "cta-white" : "text-zinc-400 hover:text-white"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+              tab === "create"
+                ? "cta-white border-white"
+                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white"
             }`}
           >
             <Radio className="h-3.5 w-3.5" />
@@ -679,8 +681,10 @@ export function AdminStudioView({
             role="tab"
             aria-selected={tab === "scorer"}
             onClick={() => setTab("scorer")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-              tab === "scorer" ? "cta-white" : "text-zinc-400 hover:text-white"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+              tab === "scorer"
+                ? "cta-white border-white"
+                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white"
             }`}
           >
             <Zap className="h-3.5 w-3.5" />

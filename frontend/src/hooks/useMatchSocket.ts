@@ -13,10 +13,12 @@ import {
 } from "@/lib/mockEngine";
 import {
   Ball,
+  CategoryMatchesPage,
   ConnectionState,
   CreateMatchPayload,
   InningsSummary,
   LeaderboardEntry,
+  MatchCategory,
   MatchContextPayload,
   MatchData,
   OverStat,
@@ -404,10 +406,16 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         setScorecard(null);
         setIsMockMode(false);
         setConnectionState("live");
+        setError(null);
         setLoading(false);
       } catch {
         if (unmountedRef.current) return;
-        startMockMode();
+        // Never silently show fake matches when a real backend URL is configured
+        setMatches([]);
+        setIsMockMode(false);
+        setConnectionState("offline");
+        setError("Backend is waking up or unreachable. Please click Retry.");
+        setLoading(false);
       }
       return;
     }
@@ -443,8 +451,11 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         setLoading(false);
         return;
       }
-      // Seamless automatic fallback to Mock Live mode when backend is unreachable
-      startMockMode();
+      // Never silently switch to fake mock data when a real backend URL is configured
+      setIsMockMode(false);
+      setConnectionState("offline");
+      setError("Backend is waking up or unreachable. Please click Retry.");
+      setLoading(false);
     }
   }, [matchId, startMockMode, connectLiveWs, hydrateOfflineCache, persistOfflineCache]);
 
@@ -486,6 +497,36 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId]);
+
+  const fetchCategoryPage = useCallback(
+    async (category: MatchCategory, page: number, size = 6): Promise<CategoryMatchesPage> => {
+      if (FORCE_MOCK_MODE) {
+        seedDefaultMockEngines(mockEnginesRef.current);
+        const all = Array.from(mockEnginesRef.current.values()).map(buildMatchSnapshot);
+        const filtered = all.filter((m) => (m.status || "LIVE").toUpperCase() === category.toUpperCase());
+        const start = page * size;
+        const slice = filtered.slice(start, start + size);
+        const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+        return {
+          category,
+          matches: slice,
+          page,
+          size,
+          totalElements: filtered.length,
+          totalPages,
+          hasNext: page + 1 < totalPages,
+          hasPrev: page > 0,
+          counts: {
+            live: all.filter((m) => (m.status || "").toUpperCase() === "LIVE").length,
+            upcoming: all.filter((m) => (m.status || "").toUpperCase() === "UPCOMING").length,
+            completed: all.filter((m) => (m.status || "").toUpperCase() === "COMPLETED").length,
+          },
+        };
+      }
+      return api.getMatchesByCategory(category, page, size);
+    },
+    []
+  );
 
   const refreshAdminMatches = useCallback(
     async (adminToken: string | null) => {
@@ -770,6 +811,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     submitPrediction,
     refreshMyPredictions,
     refreshAdminMatches,
+    fetchCategoryPage,
     askMatch,
     simulateNextBall,
     createMatch,
