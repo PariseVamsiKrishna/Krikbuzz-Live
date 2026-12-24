@@ -214,6 +214,9 @@ function AuthenticatedMatchCentre({
     inningsSummaries,
     connectionState,
     isMockMode,
+    catchUpBehind,
+    nextReplayInSec,
+    skipToLive,
     loading,
     error,
     retry,
@@ -566,6 +569,11 @@ function AuthenticatedMatchCentre({
                     <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
                     Reconnecting...
                   </>
+                ) : catchUpBehind > 0 ? (
+                  <>
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                    <span className="tabular-nums">Catching up · {catchUpBehind} behind</span>
+                  </>
                 ) : (
                   <>
                     <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
@@ -600,6 +608,32 @@ function AuthenticatedMatchCentre({
               </button>
             </div>
           </header>
+
+          {catchUpBehind > 0 && activeView !== "admin" && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/35 bg-amber-500/12 px-4 py-3 text-xs text-amber-100 backdrop-blur-xl"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                <span className="tabular-nums">
+                  Catching up from network drop ·{" "}
+                  <strong>
+                    {catchUpBehind} {catchUpBehind === 1 ? "ball" : "balls"} behind
+                  </strong>{" "}
+                  · Next ball in <strong>{nextReplayInSec}s</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={skipToLive}
+                className="cta-white rounded-full px-4 py-1.5 text-xs font-semibold transition hover:brightness-95 active:scale-[0.98]"
+              >
+                Skip to Live
+              </button>
+            </div>
+          )}
 
           {error && (
             <div

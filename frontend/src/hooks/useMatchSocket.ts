@@ -31,6 +31,12 @@ import {
 } from "@/types/krikbuzz";
 
 const OFFLINE_CACHE_KEY = "krikbuzz:obsidian:offline:v1";
+export const REPLAY_GAP_SECONDS = 30;
+
+interface QueuedBallFrame {
+  ball: Ball;
+  scorecard?: Partial<Scorecard>;
+}
 
 interface UseMatchSocketOptions {
   matchId: string | null;
@@ -51,6 +57,8 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     FORCE_MOCK_MODE ? "mock" : "reconnecting"
   );
   const [isMockMode, setIsMockMode] = useState<boolean>(FORCE_MOCK_MODE);
+  const [catchUpBehind, setCatchUpBehind] = useState<number>(0);
+  const [nextReplayInSec, setNextReplayInSec] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,6 +67,14 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const replayTickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const replayQueueRef = useRef<Map<number, QueuedBallFrame>>(new Map());
+  const pendingCommentaryRef = useRef<Map<number, string>>(new Map());
+  const wasDisconnectedRef = useRef<boolean>(false);
+  const catchUpModeRef = useRef<boolean>(false);
+  const reconnectedAtRef = useRef<number>(0);
+  const nextReplayCountdownRef = useRef<number>(REPLAY_GAP_SECONDS);
+  const matchStatusRef = useRef<string>("LIVE");
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mockStateRef = useRef<MockEngineState | null>(null);
   const mockEnginesRef = useRef<Map<string, MockEngineState>>(new Map());
@@ -79,6 +95,29 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   useEffect(() => {
     tokenRef.current = token ?? null;
   }, [token]);
+
+  useEffect(() => {
+    matchStatusRef.current = (match?.status || "LIVE").toUpperCase();
+  }, [match?.status]);
+
+  const stopReplayTimer = useCallback(() => {
+    if (replayTickTimerRef.current) {
+      clearInterval(replayTickTimerRef.current);
+      replayTickTimerRef.current = null;
+    }
+  }, []);
+
+  const resetReplayState = useCallback(() => {
+    stopReplayTimer();
+    replayQueueRef.current.clear();
+    pendingCommentaryRef.current.clear();
+    wasDisconnectedRef.current = false;
+    catchUpModeRef.current = false;
+    reconnectedAtRef.current = 0;
+    nextReplayCountdownRef.current = REPLAY_GAP_SECONDS;
+    setCatchUpBehind(0);
+    setNextReplayInSec(0);
+  }, [stopReplayTimer]);
 
   const persistOfflineCache = useCallback(
     (nextMatch: MatchData | null, nextScorecard: Scorecard | null, nextBalls: Ball[]) => {
@@ -117,6 +156,10 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         }
         ballMapRef.current = map;
         setBalls(Array.from(map.values()).sort((a, b) => b.seq - a.seq));
+        // Offline reload with cached balls should pace missed balls on reconnect
+        if (lastSeqRef.current > 0) {
+          wasDisconnectedRef.current = true;
+        }
       }
       return true;
     } catch {
@@ -154,6 +197,132 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     }
     return sortedDesc;
   }, []);
+
+  const applyScorecardFrame = useCallback(
+    (rawScorecard: Partial<Scorecard> | undefined, seq: number, sortedDesc: Ball[]) => {
+      if (!rawScorecard) return;
+      setScorecard((prev) => {
+        const next: Scorecard = {
+          ...(prev || ({} as Scorecard)),
+          ...rawScorecard,
+          batters: rawScorecard.batters ?? prev?.batters,
+          bowlers: rawScorecard.bowlers ?? prev?.bowlers,
+          battingTeam: rawScorecard.battingTeam ?? prev?.battingTeam,
+          bowlingTeam: rawScorecard.bowlingTeam ?? prev?.bowlingTeam,
+          target: rawScorecard.target !== undefined ? rawScorecard.target : prev?.target,
+        };
+        setMatch((m) => {
+          if (!m) return m;
+          const updatedMatch = {
+            ...m,
+            currentInnings: next.innings ?? m.currentInnings,
+            currentOver: next.currentOver ?? m.currentOver,
+            lastSeq: Math.max(m.lastSeq, seq),
+            scorecard: next,
+          };
+          setMatches((list) =>
+            list.map((item) => (item.id === updatedMatch.id ? updatedMatch : item))
+          );
+          persistOfflineCache(updatedMatch, next, sortedDesc);
+          return updatedMatch;
+        });
+        return next;
+      });
+    },
+    [persistOfflineCache]
+  );
+
+  const revealNextQueuedBall = useCallback(() => {
+    const queue = replayQueueRef.current;
+    if (queue.size === 0) {
+      stopReplayTimer();
+      catchUpModeRef.current = false;
+      wasDisconnectedRef.current = false;
+      setCatchUpBehind(0);
+      setNextReplayInSec(0);
+      return;
+    }
+    const nextSeq = Math.min(...Array.from(queue.keys()));
+    const frame = queue.get(nextSeq);
+    queue.delete(nextSeq);
+    if (frame) {
+      const bufferedComm = pendingCommentaryRef.current.get(nextSeq);
+      if (bufferedComm !== undefined) {
+        pendingCommentaryRef.current.delete(nextSeq);
+        frame.ball = { ...frame.ball, aiCommentary: bufferedComm };
+      }
+      const sortedDesc = upsertBall(frame.ball, true);
+      applyScorecardFrame(frame.scorecard, frame.ball.seq, sortedDesc);
+    }
+    const remaining = queue.size;
+    if (remaining === 0) {
+      stopReplayTimer();
+      catchUpModeRef.current = false;
+      wasDisconnectedRef.current = false;
+      setCatchUpBehind(0);
+      setNextReplayInSec(0);
+    } else {
+      setCatchUpBehind(remaining);
+      nextReplayCountdownRef.current = REPLAY_GAP_SECONDS;
+      setNextReplayInSec(REPLAY_GAP_SECONDS);
+    }
+  }, [stopReplayTimer, upsertBall, applyScorecardFrame]);
+
+  const ensureReplayTimerRunning = useCallback(() => {
+    if (replayTickTimerRef.current) return;
+    nextReplayCountdownRef.current = REPLAY_GAP_SECONDS;
+    setNextReplayInSec(REPLAY_GAP_SECONDS);
+    replayTickTimerRef.current = setInterval(() => {
+      if (unmountedRef.current) return;
+      nextReplayCountdownRef.current -= 1;
+      if (nextReplayCountdownRef.current <= 0) {
+        revealNextQueuedBall();
+      } else {
+        setNextReplayInSec(nextReplayCountdownRef.current);
+      }
+    }, 1000);
+  }, [revealNextQueuedBall]);
+
+  const skipToLive = useCallback(() => {
+    stopReplayTimer();
+    const entries = Array.from(replayQueueRef.current.values()).sort(
+      (a, b) => a.ball.seq - b.ball.seq
+    );
+    replayQueueRef.current.clear();
+    if (entries.length > 0) {
+      let lastFrame: QueuedBallFrame | null = null;
+      for (const entry of entries) {
+        const bufferedComm = pendingCommentaryRef.current.get(entry.ball.seq);
+        const ball: Ball =
+          bufferedComm !== undefined
+            ? { ...entry.ball, aiCommentary: bufferedComm }
+            : entry.ball;
+        const prev = ballMapRef.current.get(ball.seq);
+        ballMapRef.current.set(
+          ball.seq,
+          prev ? { ...prev, ...ball, aiCommentary: ball.aiCommentary ?? prev.aiCommentary } : ball
+        );
+        if (ball.seq > lastSeqRef.current) lastSeqRef.current = ball.seq;
+        lastFrame = { ball, scorecard: entry.scorecard };
+      }
+      if (ballMapRef.current.size > 200) {
+        const keys = Array.from(ballMapRef.current.keys()).sort((a, b) => a - b);
+        for (let i = 0; i < keys.length - 150; i++) {
+          ballMapRef.current.delete(keys[i]);
+        }
+      }
+      const sortedDesc = Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq);
+      setBalls(sortedDesc);
+      if (lastFrame) {
+        applyScorecardFrame(lastFrame.scorecard, lastFrame.ball.seq, sortedDesc);
+      }
+    }
+    pendingCommentaryRef.current.clear();
+    catchUpModeRef.current = false;
+    wasDisconnectedRef.current = false;
+    setCatchUpBehind(0);
+    setNextReplayInSec(0);
+  }, [stopReplayTimer, applyScorecardFrame]);
 
   const syncMockMatches = useCallback(() => {
     const all = Array.from(mockEnginesRef.current.values()).map(buildMatchSnapshot);
@@ -273,6 +442,9 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     ws.onopen = () => {
       if (unmountedRef.current) return;
       retryAttemptRef.current = 0;
+      if (wasDisconnectedRef.current) {
+        reconnectedAtRef.current = Date.now();
+      }
       setIsMockMode(false);
       setConnectionState("live");
       setError(null);
@@ -291,44 +463,59 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         switch (msg.type) {
           case "ball": {
             const incomingBall: Ball = msg.ball;
-            const sortedDesc = upsertBall(incomingBall, true);
-            if (msg.scorecard) {
-              setScorecard((prev) => {
-                const next: Scorecard = {
-                  ...(prev || {}),
-                  ...msg.scorecard,
-                  batters: msg.scorecard.batters ?? prev?.batters,
-                  bowlers: msg.scorecard.bowlers ?? prev?.bowlers,
-                  battingTeam: msg.scorecard.battingTeam ?? prev?.battingTeam,
-                  bowlingTeam: msg.scorecard.bowlingTeam ?? prev?.bowlingTeam,
-                  target:
-                    msg.scorecard.target !== undefined ? msg.scorecard.target : prev?.target,
-                };
-                setMatch((m) => {
-                  if (!m) return m;
-                  const updatedMatch = {
-                    ...m,
-                    currentInnings: next.innings ?? m.currentInnings,
-                    currentOver: next.currentOver ?? m.currentOver,
-                    lastSeq: Math.max(m.lastSeq, incomingBall.seq),
-                    scorecard: next,
-                  };
-                  setMatches((list) =>
-                    list.map((item) => (item.id === updatedMatch.id ? updatedMatch : item))
-                  );
-                  persistOfflineCache(updatedMatch, next, sortedDesc);
-                  return updatedMatch;
+            const seq = incomingBall.seq;
+            const hadPriorBalls = ballMapRef.current.size > 0 || catchUpModeRef.current;
+            const ageMs = incomingBall.createdAt
+              ? Date.now() - Date.parse(incomingBall.createdAt)
+              : 0;
+            const isReconnectReplay =
+              wasDisconnectedRef.current &&
+              (Date.now() - reconnectedAtRef.current <= 2500 ||
+                (Number.isFinite(ageMs) && ageMs > 10_000));
+
+            if (
+              matchStatusRef.current === "LIVE" &&
+              hadPriorBalls &&
+              (catchUpModeRef.current || isReconnectReplay)
+            ) {
+              // Advance lastSeqRef immediately so another drop won't re-fetch queued balls
+              if (seq > lastSeqRef.current) lastSeqRef.current = seq;
+              if (!ballMapRef.current.has(seq) && !replayQueueRef.current.has(seq)) {
+                catchUpModeRef.current = true;
+                const bufferedComm = pendingCommentaryRef.current.get(seq);
+                if (bufferedComm !== undefined) {
+                  pendingCommentaryRef.current.delete(seq);
+                  incomingBall.aiCommentary = bufferedComm;
+                }
+                replayQueueRef.current.set(seq, {
+                  ball: incomingBall,
+                  scorecard: msg.scorecard,
                 });
-                return next;
-              });
+                setCatchUpBehind(replayQueueRef.current.size);
+                ensureReplayTimerRunning();
+              }
+              break;
             }
+
+            if (wasDisconnectedRef.current && !catchUpModeRef.current) {
+              wasDisconnectedRef.current = false;
+            }
+            const sortedDesc = upsertBall(incomingBall, true);
+            applyScorecardFrame(msg.scorecard, seq, sortedDesc);
             break;
           }
           case "commentary": {
+            const queued = replayQueueRef.current.get(msg.seq);
+            if (queued) {
+              queued.ball = { ...queued.ball, aiCommentary: msg.commentary };
+              break;
+            }
             const existing = ballMapRef.current.get(msg.seq);
             if (existing) {
               ballMapRef.current.set(msg.seq, { ...existing, aiCommentary: msg.commentary });
               setBalls(Array.from(ballMapRef.current.values()).sort((a, b) => b.seq - a.seq));
+            } else {
+              pendingCommentaryRef.current.set(msg.seq, msg.commentary);
             }
             break;
           }
@@ -374,6 +561,9 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         pingTimerRef.current = null;
       }
       if (unmountedRef.current) return;
+      if (lastSeqRef.current > 0 || ballMapRef.current.size > 0) {
+        wasDisconnectedRef.current = true;
+      }
       const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
       setConnectionState(isOffline ? "offline" : "reconnecting");
       const delayMs = Math.min(1000 * Math.pow(2, retryAttemptRef.current), 10000);
@@ -390,7 +580,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         // ignore
       }
     };
-  }, [matchId, upsertBall, persistOfflineCache]);
+  }, [matchId, upsertBall, applyScorecardFrame, ensureReplayTimerRunning]);
 
   const bootstrap = useCallback(async () => {
     setError(null);
@@ -465,6 +655,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     unmountedRef.current = false;
     ballMapRef.current = new Map();
     lastSeqRef.current = 0;
+    resetReplayState();
     setBalls([]);
     setLeaderboard([]);
     setMyPredictions([]);
@@ -479,7 +670,12 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       }
     };
     const handleOffline = () => {
-      if (!isMockMode) setConnectionState("offline");
+      if (!isMockMode) {
+        if (lastSeqRef.current > 0 || ballMapRef.current.size > 0) {
+          wasDisconnectedRef.current = true;
+        }
+        setConnectionState("offline");
+      }
     };
 
     window.addEventListener("online", handleOnline);
@@ -490,6 +686,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       stopMockMode();
+      stopReplayTimer();
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
       if (wsRef.current) {
@@ -819,6 +1016,9 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     inningsSummaries,
     connectionState,
     isMockMode,
+    catchUpBehind,
+    nextReplayInSec,
+    skipToLive,
     loading,
     error,
     retry: bootstrap,
