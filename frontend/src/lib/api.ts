@@ -40,7 +40,7 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
   token?: string | null,
-  timeoutMs = 8000
+  timeoutMs = 7000
 ): Promise<T> {
   if (!API_BASE) {
     throw new ApiClientError(0, "Backend URL not configured");
@@ -88,28 +88,22 @@ async function request<T>(
 }
 
 export const api = {
-  getMatches: () => request<{ matches: MatchData[] }>("/api/matches", {}, null, 15000),
+  getMatches: () => request<{ matches: MatchData[] }>("/api/matches"),
 
   getMatchesByCategory: (category: MatchCategory, page = 0, size = 6) =>
     request<CategoryMatchesPage>(
-      `/api/matches/category/${encodeURIComponent(category)}?page=${page}&size=${size}`,
-      {},
-      null,
-      15000
+      `/api/matches/category/${encodeURIComponent(category)}?page=${page}&size=${size}`
     ),
 
   getMatchStats: (matchId: string) =>
-    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/stats`, {}, null, 15000),
+    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/stats`),
 
   getMatchScorecard: (matchId: string) =>
-    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {}, null, 15000),
+    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`),
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(
-      `/api/matches/${matchId}/leaderboard`,
-      {},
-      null,
-      4500
+      `/api/matches/${matchId}/leaderboard`
     ),
 
   placePrediction: (
@@ -188,7 +182,7 @@ export const api = {
         body: JSON.stringify({ email, password, name }),
       },
       null,
-      60000
+      30000
     ),
 
   login: (email: string, password: string) =>
@@ -199,6 +193,6 @@ export const api = {
         body: JSON.stringify({ email, password }),
       },
       null,
-      60000
+      30000
     ),
 };
