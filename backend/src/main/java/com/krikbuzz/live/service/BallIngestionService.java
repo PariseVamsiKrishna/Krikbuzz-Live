@@ -8,6 +8,7 @@ import com.krikbuzz.live.entity.Ball;
 import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.event.BallRecordedEvent;
 import com.krikbuzz.live.event.InningsCompletedEvent;
+import com.krikbuzz.live.event.MatchStatusUpdatedEvent;
 import com.krikbuzz.live.event.OverCompletedEvent;
 import com.krikbuzz.live.exception.AppException;
 import com.krikbuzz.live.repository.BallRepository;
@@ -189,6 +190,10 @@ public class BallIngestionService {
         }
         if (inningsCompleted) {
             eventPublisher.publishEvent(new InningsCompletedEvent(matchId, cycle, innings));
+            if ("COMPLETED".equalsIgnoreCase(match.getStatus())) {
+                eventPublisher.publishEvent(new MatchStatusUpdatedEvent(
+                        matchId, "COMPLETED", match.getTossInfo(), match.getVenue(), match.isSimulatorPaused()));
+            }
         }
 
         return new RecordBallResult(ballDto, emittedSc);

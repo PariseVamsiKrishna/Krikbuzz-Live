@@ -12,4 +12,4 @@ COPY --from=build /app/target/*.jar app.jar
 RUN chown app:app app.jar
 USER app
 EXPOSE 8080
-ENTRYPOINT ["sh", "-c", "java -Xms128m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:+UseSerialGC -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "java -Xms96m -Xmx224m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -jar app.jar"]

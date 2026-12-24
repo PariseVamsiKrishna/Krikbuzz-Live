@@ -5,6 +5,7 @@ import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.BallScorecardSnapshot;
 import com.krikbuzz.live.entity.User;
 import com.krikbuzz.live.realtime.BallEventBroadcastListener;
+import com.krikbuzz.live.realtime.BallReplayCache;
 import com.krikbuzz.live.realtime.BufferedWsSession;
 import com.krikbuzz.live.realtime.LocalRealtimeEventBus;
 import com.krikbuzz.live.realtime.MatchWebSocketHandler;
@@ -107,7 +108,8 @@ class WebSocketBehaviorTest {
     @Test
     void matchIsolationAndSlowOrFailingClientDoesNotBlockHealthyClient() throws Exception {
         SessionRegistry registry = new SessionRegistry();
-        BallEventBroadcastListener listener = new BallEventBroadcastListener(new LocalRealtimeEventBus(registry), objectMapper);
+        BallEventBroadcastListener listener = new BallEventBroadcastListener(
+                new LocalRealtimeEventBus(registry), new BallReplayCache(objectMapper), objectMapper);
         try {
             CountDownLatch healthyGot1 = new CountDownLatch(1);
             CountDownLatch healthyGot2 = new CountDownLatch(1);
@@ -192,8 +194,9 @@ class WebSocketBehaviorTest {
                 new Class<?>[]{MatchRepository.class},
                 (proxy, method, args) -> "existsById".equals(method.getName()) ? false : null
         );
-        BallEventBroadcastListener listener = new BallEventBroadcastListener(new LocalRealtimeEventBus(registry), objectMapper);
-        MatchWebSocketHandler handler = new MatchWebSocketHandler(registry, matchRepository, null, listener, objectMapper);
+        BallReplayCache replayCache = new BallReplayCache(objectMapper);
+        BallEventBroadcastListener listener = new BallEventBroadcastListener(new LocalRealtimeEventBus(registry), replayCache, objectMapper);
+        MatchWebSocketHandler handler = new MatchWebSocketHandler(registry, replayCache, matchRepository, null, listener, objectMapper);
         StubWebSocketSession raw = new StubWebSocketSession("unknown-1", URI.create("ws://localhost:8080/ws?matchId=nope"));
 
         handler.afterConnectionEstablished(raw);

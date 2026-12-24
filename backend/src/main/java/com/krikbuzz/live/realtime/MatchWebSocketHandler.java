@@ -28,6 +28,7 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     private static final int MAX_INITIAL_REPLAY = 500;
 
     private final SessionRegistry sessionRegistry;
+    private final BallReplayCache replayCache;
     private final MatchRepository matchRepository;
     private final MatchService matchService;
     private final BallEventBroadcastListener broadcastListener;
@@ -35,12 +36,14 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
 
     public MatchWebSocketHandler(
             SessionRegistry sessionRegistry,
+            BallReplayCache replayCache,
             MatchRepository matchRepository,
             MatchService matchService,
             BallEventBroadcastListener broadcastListener,
             ObjectMapper objectMapper
     ) {
         this.sessionRegistry = sessionRegistry;
+        this.replayCache = replayCache;
         this.matchRepository = matchRepository;
         this.matchService = matchService;
         this.broadcastListener = broadcastListener;
@@ -67,13 +70,13 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
             }
         }
 
-        // 1. Check match exists before registering; close immediately if unknown
-        if (!matchRepository.existsById(matchId)) {
+        // 1. Check match exists (RAM fast-path skips DB when match is actively cached)
+        if (!replayCache.hasMatch(matchId) && !matchRepository.existsById(matchId)) {
             safeClose(rawSession, MATCH_NOT_FOUND);
             return;
         }
 
-        // 2. Wrap for thread-safe bounded sends and register in BUFFERING state BEFORE querying balls
+        // 2. Wrap for thread-safe bounded sends and register in BUFFERING state BEFORE replaying balls
         WebSocketSession decorated = new ConcurrentWebSocketSessionDecorator(rawSession, 2000, 64 * 1024);
         BufferedWsSession buffered = new BufferedWsSession(rawSession.getId(), matchId, decorated);
         sessionRegistry.register(matchId, buffered);
@@ -81,20 +84,32 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
         int lastSentSeq = since;
         boolean failed = false;
         try {
-            // 3. Replay seq > since ASC via the shared MatchService method
-            List<BallDto> missed = matchService.getBallsSince(matchId, since);
-            if (since == 0 && missed.size() > MAX_INITIAL_REPLAY) {
-                missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
-            }
-
-            for (BallDto ball : missed) {
-                ScorecardDto sc = minimalScorecard(ball);
-                Map<String, Object> payload = broadcastListener.buildBallPayload(ball, sc);
-                if (!buffered.sendDirect(new TextMessage(objectMapper.writeValueAsString(payload)))) {
-                    failed = true;
-                    break;
+            // 3. Serve missed balls from RAM cache first; fall back to PostgreSQL on cold miss/eviction
+            List<TextMessage> cached = replayCache.getSince(matchId, since);
+            if (cached != null) {
+                for (TextMessage msg : cached) {
+                    if (!buffered.sendDirect(msg)) {
+                        failed = true;
+                        break;
+                    }
+                    int seq = objectMapper.readTree(msg.getPayload()).path("seq").asInt(lastSentSeq);
+                    lastSentSeq = Math.max(lastSentSeq, seq);
                 }
-                lastSentSeq = Math.max(lastSentSeq, ball.seq());
+            } else {
+                List<BallDto> missed = matchService.getBallsSince(matchId, since);
+                if (since == 0 && missed.size() > MAX_INITIAL_REPLAY) {
+                    missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
+                }
+
+                for (BallDto ball : missed) {
+                    ScorecardDto sc = minimalScorecard(ball);
+                    Map<String, Object> payload = broadcastListener.buildBallPayload(ball, sc);
+                    if (!buffered.sendDirect(new TextMessage(objectMapper.writeValueAsString(payload)))) {
+                        failed = true;
+                        break;
+                    }
+                    lastSentSeq = Math.max(lastSentSeq, ball.seq());
+                }
             }
         } catch (Exception e) {
             log.warn("Replay error for match {} since {}: {}", matchId, since, e.getMessage());

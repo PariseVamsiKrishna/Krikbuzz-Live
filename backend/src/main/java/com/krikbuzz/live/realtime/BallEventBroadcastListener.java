@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.socket.TextMessage;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,10 +21,16 @@ public class BallEventBroadcastListener {
     private static final Logger log = LoggerFactory.getLogger(BallEventBroadcastListener.class);
 
     private final RealtimeEventBus realtimeEventBus;
+    private final BallReplayCache replayCache;
     private final ObjectMapper objectMapper;
 
-    public BallEventBroadcastListener(RealtimeEventBus realtimeEventBus, ObjectMapper objectMapper) {
+    public BallEventBroadcastListener(
+            RealtimeEventBus realtimeEventBus,
+            BallReplayCache replayCache,
+            ObjectMapper objectMapper
+    ) {
         this.realtimeEventBus = realtimeEventBus;
+        this.replayCache = replayCache;
         this.objectMapper = objectMapper;
     }
 
@@ -66,7 +73,9 @@ public class BallEventBroadcastListener {
     private void publishBallWithScorecard(String matchId, BallDto ball, ScorecardDto scorecard) {
         try {
             Map<String, Object> msg = buildBallPayload(ball, scorecard);
-            realtimeEventBus.publish(matchId, "ball", ball.seq(), objectMapper.writeValueAsString(msg));
+            String json = objectMapper.writeValueAsString(msg);
+            replayCache.put(matchId, ball.seq(), new TextMessage(json));
+            realtimeEventBus.publish(matchId, "ball", ball.seq(), json);
         } catch (Exception e) {
             log.error("Failed broadcasting ball seq={} for match {}: {}", ball.seq(), matchId, e.getMessage());
         }
@@ -75,6 +84,7 @@ public class BallEventBroadcastListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onCommentaryUpdated(CommentaryUpdatedEvent event) {
         try {
+            replayCache.updateCommentary(event.matchId(), event.seq(), event.commentary());
             Map<String, Object> msg = new LinkedHashMap<>();
             msg.put("type", "commentary");
             msg.put("seq", event.seq());
@@ -90,6 +100,9 @@ public class BallEventBroadcastListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onMatchStatusUpdated(MatchStatusUpdatedEvent event) {
         try {
+            if ("COMPLETED".equalsIgnoreCase(event.status())) {
+                replayCache.evict(event.matchId());
+            }
             Map<String, Object> msg = new LinkedHashMap<>();
             msg.put("type", "match_status");
             msg.put("matchId", event.matchId());
