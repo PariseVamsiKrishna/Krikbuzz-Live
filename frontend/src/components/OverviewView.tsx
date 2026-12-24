@@ -2,15 +2,8 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import {
-  ChevronDown,
-  Flame,
-  Gauge,
-  TrendingUp,
-  Zap,
-} from "lucide-react";
+import { ChevronDown, Flame, Gauge, TrendingUp, Zap } from "lucide-react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
-import { MatchScorecardPanel } from "@/components/MatchScorecardPanel";
 import { OVERS_PER_INNINGS } from "@/lib/mockEngine";
 import { Ball, MatchData, MatchFullStats, OverStat, Scorecard } from "@/types/krikbuzz";
 
@@ -141,9 +134,10 @@ export function OverviewView({
         }, new Map<number, OverStat>()).values()
       ).sort((a, b) => a.over - b.over);
 
-  const lastSix = (activeInnStats || activeInningsNum !== (scorecard?.innings ?? 1)
-    ? fallbackBalls.slice(-6)
-    : balls.slice(0, 6).reverse());
+  const lastSix =
+    activeInnStats || activeInningsNum !== (scorecard?.innings ?? 1)
+      ? fallbackBalls.slice(-6)
+      : balls.slice(0, 6).reverse();
   const lastBall = lastSix[lastSix.length - 1];
 
   const oversPerInnings = fullStats?.oversPerInnings ?? match?.oversPerInnings ?? OVERS_PER_INNINGS;
@@ -153,7 +147,6 @@ export function OverviewView({
   const runsNeeded = target != null ? Math.max(0, target - runs) : null;
   const ballsLeft = Math.max(0, totalLegalBalls - legalBalls);
 
-  // Build balanced Manhattan chart slots starting from 5 overs and expanding as overs are bowled
   const slotCount = Math.max(Math.min(oversPerInnings, 5), activeOverStats.length, currentOver);
   const chartData: OverStat[] = Array.from({ length: slotCount }, (_, idx) => {
     const o = idx + 1;
@@ -161,17 +154,53 @@ export function OverviewView({
   });
   const maxRuns = Math.max(12, ...chartData.map((d) => d.runs));
 
-  // Circular ring gauge progress
+  // Responsive SVG line graph geometry
+  const svgW = 640;
+  const svgH = 210;
+  const padL = 34;
+  const padR = 24;
+  const padT = 28;
+  const padB = 30;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const yMax = Math.ceil(maxRuns / 4) * 4;
+
+  const points = chartData.map((d, idx) => {
+    const x =
+      chartData.length === 1 ? padL + plotW / 2 : padL + (idx / (chartData.length - 1)) * plotW;
+    const y = padT + plotH - (d.runs / yMax) * plotH;
+    return { ...d, x, y };
+  });
+  const linePath = points
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+    .join(" ");
+  const areaPath =
+    points.length > 0
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : "";
+  const hoveredPt = points.find((p) => p.over === hoveredOver) || null;
+
+  // Progress ring
   const progressPct =
     innings === 2 && target != null && target > 0
       ? Math.min(100, Math.round((runs / target) * 100))
       : Math.min(100, Math.round((legalBalls / totalLegalBalls) * 100));
-
   const ringSize = 186;
   const strokeWidth = 18;
   const radius = (ringSize - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (progressPct / 100) * circumference;
+
+  // Classic Cricbuzz-style key stats for selected innings
+  const batters = activeInnStats?.scorecard.batters ?? (activeInningsNum === scorecard?.innings ? scorecard?.batters : []) ?? [];
+  const bowlers = activeInnStats?.scorecard.bowlers ?? (activeInningsNum === scorecard?.innings ? scorecard?.bowlers : []) ?? [];
+  const topBatter = [...batters].sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0];
+  const bestBowler = [...bowlers].sort((a, b) => b.wickets - a.wickets || a.economy - b.economy)[0];
+  const fours = activeInnStats?.fours ?? batters.reduce((s, b) => s + b.fours, 0);
+  const sixes = activeInnStats?.sixes ?? batters.reduce((s, b) => s + b.sixes, 0);
+  const extras = activeInnStats?.extras ?? fallbackBalls.reduce((s, b) => s + b.runsExtras, 0);
+  const highestOver = [...activeOverStats].sort((a, b) => b.runs - a.runs)[0];
+  const dotBalls = fallbackBalls.filter((b) => b.isLegal && b.totalRuns === 0).length;
 
   return (
     <div className="space-y-4">
@@ -211,7 +240,6 @@ export function OverviewView({
 
       {/* Top 3-Column KPI Bento Row */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        {/* Card 1: Live Score */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -242,7 +270,6 @@ export function OverviewView({
           </div>
         </motion.div>
 
-        {/* Card 2: Overs & CRR */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -265,7 +292,6 @@ export function OverviewView({
           </div>
         </motion.div>
 
-        {/* Card 3: Projected / Need to Win + Last 6 balls */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -312,19 +338,18 @@ export function OverviewView({
         </motion.div>
       </div>
 
-      {/* Middle Asymmetric 2-Column Bento Row (65% / 35%) */}
+      {/* Line Graph + Progress Ring */}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[1.85fr_1fr]">
-        {/* Left: Runs Per Over Manhattan Chart */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.14 }}
           className="glass-card flex min-h-[290px] flex-col rounded-[24px] p-5"
         >
-          <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-[15px] font-semibold tracking-tight text-white">Runs per over</h2>
-              <p className="text-[11px] text-zinc-500">Hover any bar for over breakdown</p>
+              <p className="text-[11px] text-zinc-500">Hover any point for over breakdown</p>
             </div>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
@@ -342,85 +367,145 @@ export function OverviewView({
             </span>
           </div>
 
-          <div className="relative mt-auto flex h-[196px] items-end justify-around gap-3 pt-6 sm:gap-5">
-            {chartData.map((d, idx) => {
-              const heightPct = d.runs > 0 ? Math.max(14, (d.runs / maxRuns) * 100) : 6;
-              const isPeak = d.runs > 0 && d.runs === Math.max(...chartData.map((x) => x.runs));
-              const isActive = d.over === currentOver;
-              const isHovered = hoveredOver === d.over;
+          <div className="relative mt-auto w-full">
+            <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-[210px] w-full overflow-visible">
+              <defs>
+                <linearGradient id="runs-line-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
+                  <stop offset="100%" stopColor="rgba(255,255,255,0.01)" />
+                </linearGradient>
+                <filter id="runs-line-glow" x="-15%" y="-15%" width="130%" height="130%">
+                  <feGaussianBlur stdDeviation="3" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
 
-              return (
-                <div
-                  key={d.over}
-                  onMouseEnter={() => setHoveredOver(d.over)}
-                  onMouseLeave={() => setHoveredOver(null)}
-                  className="relative flex h-full flex-1 flex-col items-center justify-end"
-                >
-                  {/* Hover Tooltip */}
-                  {isHovered && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="pointer-events-none absolute -top-9 z-20 whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+              {/* Grid lines */}
+              {[0, 0.5, 1].map((frac) => {
+                const y = padT + plotH - frac * plotH;
+                const val = Math.round(frac * yMax);
+                return (
+                  <g key={frac}>
+                    <line
+                      x1={padL}
+                      y1={y}
+                      x2={svgW - padR}
+                      y2={y}
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeDasharray={frac === 0 ? undefined : "4 4"}
+                    />
+                    <text
+                      x={padL - 8}
+                      y={y + 4}
+                      textAnchor="end"
+                      className="fill-zinc-500 text-[10px] tabular-nums"
                     >
-                      O{d.over} · {d.runs} runs{d.wickets > 0 ? ` · ${d.wickets}W` : ""}
-                    </motion.div>
-                  )}
+                      {val}
+                    </text>
+                  </g>
+                );
+              })}
 
-                  {/* Bar */}
-                  <div className="flex h-full w-full items-end justify-center">
-                    <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${heightPct}%` }}
-                      transition={{
-                        type: "spring",
-                        stiffness: 180,
-                        damping: 22,
-                        delay: idx * 0.05,
-                      }}
-                      className={`relative w-full max-w-[68px] rounded-t-[11px] rounded-b-[4px] transition-shadow ${
-                        d.runs === 0
-                          ? "bg-white/[0.06]"
-                          : isPeak || isActive
-                          ? "shadow-[0_0_24px_rgba(255,255,255,0.28)]"
-                          : ""
-                      }`}
-                      style={
-                        d.runs > 0
-                          ? {
-                              background:
-                                isPeak || isActive || isHovered
-                                  ? "linear-gradient(180deg, rgba(255,255,255,1) 0%, rgba(228,228,231,0.78) 52%, rgba(255,255,255,0.10) 100%)"
-                                  : "linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(161,161,170,0.52) 55%, rgba(255,255,255,0.06) 100%)",
-                            }
-                          : undefined
-                      }
-                    >
-                      {d.runs > 0 && (
-                        <span className="tabular-nums absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-semibold text-zinc-300">
-                          {d.runs}
-                        </span>
-                      )}
-                      {d.wickets > 0 && (
-                        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]" />
-                      )}
-                    </motion.div>
-                  </div>
+              {/* Area + Animated Line */}
+              {areaPath && (
+                <motion.path
+                  d={areaPath}
+                  fill="url(#runs-line-fill)"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.45 }}
+                />
+              )}
+              {linePath && (
+                <motion.path
+                  d={linePath}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  filter="url(#runs-line-glow)"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                />
+              )}
 
-                  <span
-                    className={`tabular-nums mt-2.5 text-[11px] font-medium ${
-                      isActive ? "text-white font-semibold" : "text-zinc-500"
-                    }`}
+              {/* Data points + labels */}
+              {points.map((p) => {
+                const isHovered = hoveredOver === p.over;
+                const hasWicket = p.wickets > 0;
+                return (
+                  <g
+                    key={p.over}
+                    onMouseEnter={() => setHoveredOver(p.over)}
+                    onMouseLeave={() => setHoveredOver(null)}
+                    className="cursor-pointer"
                   >
-                    O{d.over}
-                  </span>
-                </div>
-              );
-            })}
+                    <rect
+                      x={p.x - 20}
+                      y={padT}
+                      width={40}
+                      height={plotH + padB}
+                      fill="transparent"
+                    />
+                    {isHovered && (
+                      <line
+                        x1={p.x}
+                        y1={padT}
+                        x2={p.x}
+                        y2={padT + plotH}
+                        stroke="rgba(255,255,255,0.22)"
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    <circle
+                      cx={p.x}
+                      cy={p.y}
+                      r={isHovered ? 7 : 5}
+                      fill={hasWicket ? "#f43f5e" : "#ffffff"}
+                      stroke={hasWicket ? "rgba(255,255,255,0.9)" : "#09090b"}
+                      strokeWidth="2"
+                      className="transition-all"
+                    />
+                    <text
+                      x={p.x}
+                      y={p.y - 12}
+                      textAnchor="middle"
+                      className="fill-zinc-200 text-[10px] font-semibold tabular-nums"
+                    >
+                      {p.runs}
+                    </text>
+                    <text
+                      x={p.x}
+                      y={svgH - 8}
+                      textAnchor="middle"
+                      className={`text-[11px] tabular-nums ${
+                        p.over === currentOver ? "fill-white font-semibold" : "fill-zinc-500"
+                      }`}
+                    >
+                      O{p.over}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+
+            {hoveredPt && (
+              <div
+                className="pointer-events-none absolute top-0 z-20 -translate-x-1/2 whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+                style={{ left: `${(hoveredPt.x / svgW) * 100}%` }}
+              >
+                O{hoveredPt.over} · {hoveredPt.runs} runs
+                {hoveredPt.wickets > 0 ? ` · ${hoveredPt.wickets}W` : ""}
+              </div>
+            )}
           </div>
         </motion.div>
 
-        {/* Right: Circular Progress Ring Gauge */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
@@ -485,14 +570,71 @@ export function OverviewView({
         </motion.div>
       </div>
 
-      {/* Full Both-Innings Match Scorecard & Highlights (via /api/matches/{id}/stats) */}
-      <MatchScorecardPanel
-        stats={fullStats}
-        loading={fullStatsLoading}
-        error={fullStatsError}
-        onRetry={onRetryFullStats}
-        title="Match Scorecard & Stats"
-      />
+      {/* Cricbuzz-style Key Match Stats (no scorecard tables, no highlights list) */}
+      <div className="glass-card rounded-[24px] p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white">
+            Key Stats · {displayScorecard?.battingTeam || `Innings ${innings}`}
+          </h2>
+          {fullStatsError && !fullStats && onRetryFullStats && (
+            <button
+              type="button"
+              onClick={onRetryFullStats}
+              className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+            >
+              Retry stats
+            </button>
+          )}
+        </div>
+
+        {fullStatsLoading && !fullStats ? (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-16 rounded-2xl shimmer-line" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              { label: "Run Rate", value: crr.toFixed(2), sub: `${oversStr} / ${oversPerInnings} ov` },
+              { label: "Boundaries", value: `${fours + sixes}`, sub: `${fours} fours · ${sixes} sixes` },
+              { label: "Extras", value: String(extras), sub: "Wides, no-balls & byes" },
+              { label: "Wickets Fallen", value: String(wickets), sub: `${Math.max(0, 10 - wickets)} in hand` },
+              {
+                label: "Top Batter",
+                value: topBatter ? `${topBatter.runs} (${topBatter.balls})` : "—",
+                sub: topBatter ? `${topBatter.name} · SR ${topBatter.strikeRate.toFixed(0)}` : "No batter yet",
+              },
+              {
+                label: "Best Bowler",
+                value: bestBowler ? `${bestBowler.wickets}/${bestBowler.runs}` : "—",
+                sub: bestBowler ? `${bestBowler.name} · Econ ${bestBowler.economy.toFixed(1)}` : "No bowler yet",
+              },
+              {
+                label: "Highest Over",
+                value: highestOver ? `${highestOver.runs} runs` : "—",
+                sub: highestOver ? `Over ${highestOver.over}` : "No overs yet",
+              },
+              {
+                label: "Dot Balls",
+                value: fallbackBalls.length > 0 ? String(dotBalls) : "—",
+                sub: fallbackBalls.length > 0 ? `of ${fallbackBalls.filter((b) => b.isLegal).length} legal balls` : "Live window only",
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-3"
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {item.label}
+                </p>
+                <p className="tabular-nums mt-1 text-lg font-bold text-white">{item.value}</p>
+                <p className="mt-0.5 truncate text-[11px] text-zinc-400">{item.sub}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

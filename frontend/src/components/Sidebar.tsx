@@ -4,10 +4,12 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
+  Award,
   BarChart3,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Home,
   Radio,
   Search,
@@ -76,7 +78,9 @@ export function Sidebar({
       badgeKind: "glass",
       hasSubmenu: true,
     },
+    { id: "scorecard", label: "Scorecard", icon: ClipboardList },
     { id: "stats", label: "Stats", icon: BarChart3 },
+    { id: "highlights", label: "Highlights", icon: Award },
     { id: "team", label: "Team", icon: Users },
   ];
 
@@ -92,7 +96,6 @@ export function Sidebar({
   const feedSubItems: Array<{ id: FeedFilter; label: string }> = [
     { id: "all", label: "All Balls" },
     { id: "highlights", label: "Boundaries & Wickets" },
-    { id: "summary", label: "Innings Summary" },
   ];
 
   const renderNavButton = (

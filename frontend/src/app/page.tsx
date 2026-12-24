@@ -10,6 +10,7 @@ import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
 import { LiveFeedView } from "@/components/LiveFeedView";
 import { MatchesBoardView } from "@/components/MatchesBoardView";
+import { MatchHighlightsPanel, MatchScorecardPanel } from "@/components/MatchScorecardPanel";
 import { MobileNav } from "@/components/MobileNav";
 import { OverviewView } from "@/components/OverviewView";
 import { PredictionsView } from "@/components/PredictionsView";
@@ -32,8 +33,10 @@ const BOARD_PAGE_SIZE = 6;
 
 const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   home: { title: "Matches", desc: "Live, upcoming and completed matches" },
-  live: { title: "Live", desc: "Score, ball-by-ball commentary & scorecard" },
-  stats: { title: "Stats", desc: "Match charts, batting & bowling scorecards" },
+  live: { title: "Live", desc: "Ball-by-ball commentary & over prediction" },
+  scorecard: { title: "Scorecard", desc: "Full batting & bowling scorecard for both innings" },
+  stats: { title: "Stats", desc: "Runs-per-over line chart & key match stats" },
+  highlights: { title: "Highlights", desc: "Centuries, fifties, catch outs, wickets & boundaries" },
   team: { title: "Team", desc: "Squads and playing lineups" },
   ask: { title: "Ask AI", desc: "Live match context synced for grounded explanations" },
   admin: { title: "Admin Studio", desc: "Schedule matches, run toss & score ball-by-ball" },
@@ -211,7 +214,6 @@ function AuthenticatedMatchCentre({
     overStats,
     leaderboard,
     myPredictions,
-    inningsSummaries,
     connectionState,
     isMockMode,
     catchUpBehind,
@@ -268,8 +270,8 @@ function AuthenticatedMatchCentre({
       setFullStats(null);
       return;
     }
-    if (activeView !== "stats" && activeView !== "live") return;
-    const kind = activeView === "stats" ? "stats" : "scorecard";
+    if (activeView !== "scorecard" && activeView !== "stats" && activeView !== "highlights") return;
+    const kind = activeView === "scorecard" ? "scorecard" : "stats";
     loadFullStats(selectedMatchId, kind);
   }, [selectedMatchId, activeView, match?.lastSeq, match?.status, loadFullStats]);
 
@@ -710,15 +712,6 @@ function AuthenticatedMatchCentre({
                   <div className={`grid gap-4 ${isMatchLive ? "xl:grid-cols-[1.55fr_1fr]" : "grid-cols-1"}`}>
                     <LiveFeedView
                       balls={balls}
-                      scorecard={scorecard}
-                      inningsSummaries={inningsSummaries}
-                      isCompleted={isMatchCompleted}
-                      fullStats={fullStats?.matchId === selectedMatchId ? fullStats : null}
-                      fullStatsLoading={fullStatsLoading}
-                      fullStatsError={fullStatsError}
-                      onRetryFullStats={() =>
-                        selectedMatchId && loadFullStats(selectedMatchId, "scorecard")
-                      }
                       filter={feedFilter}
                       onChangeFilter={setFeedFilter}
                       searchQuery={searchQuery}
@@ -742,6 +735,16 @@ function AuthenticatedMatchCentre({
                 </div>
               )}
 
+              {activeView === "scorecard" && (
+                <MatchScorecardPanel
+                  stats={fullStats?.matchId === selectedMatchId ? fullStats : null}
+                  loading={fullStatsLoading}
+                  error={fullStatsError}
+                  onRetry={() => selectedMatchId && loadFullStats(selectedMatchId, "scorecard")}
+                  title={isMatchCompleted ? "Completed Match Scorecard" : "Match Scorecard"}
+                />
+              )}
+
               {activeView === "stats" && (
                 <OverviewView
                   match={match}
@@ -754,6 +757,15 @@ function AuthenticatedMatchCentre({
                   }
                   balls={balls}
                   overStats={overStats}
+                />
+              )}
+
+              {activeView === "highlights" && (
+                <MatchHighlightsPanel
+                  stats={fullStats?.matchId === selectedMatchId ? fullStats : null}
+                  loading={fullStatsLoading}
+                  error={fullStatsError}
+                  onRetry={() => selectedMatchId && loadFullStats(selectedMatchId, "stats")}
                 />
               )}
 
@@ -856,12 +868,32 @@ function AuthenticatedMatchCentre({
                 <button
                   type="button"
                   onClick={() => {
+                    handleSelectView("scorecard");
+                    setSearchOpen(false);
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                >
+                  Scorecard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     handleSelectView("stats");
                     setSearchOpen(false);
                   }}
                   className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
                 >
                   Match Stats
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView("highlights");
+                    setSearchOpen(false);
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                >
+                  Highlights
                 </button>
                 <button
                   type="button"

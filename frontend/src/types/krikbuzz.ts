@@ -218,7 +218,7 @@ export interface MatchContextPayload {
   }>;
 }
 
-export type NavView = "home" | "live" | "stats" | "team" | "ask" | "admin";
+export type NavView = "home" | "live" | "scorecard" | "stats" | "highlights" | "team" | "ask" | "admin";
 
 export type FeedFilter = "all" | "highlights" | "summary";
 

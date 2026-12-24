@@ -157,17 +157,16 @@ function InningsCard({ inn, compact = false }: { inn: InningsFullStats; compact?
   );
 }
 
-export function MatchScorecardPanel({
-  stats,
+function StateNotice({
   loading,
   error,
   onRetry,
-  title = "Full Match Scorecard",
-  compact = false,
-}: MatchScorecardPanelProps) {
-  const [hlTab, setHlTab] = useState<HighlightTab>("all");
-
-  if (loading && !stats) {
+}: {
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+}) {
+  if (loading) {
     return (
       <div className="glass-card space-y-3 rounded-[24px] p-5">
         <div className="h-5 w-44 rounded shimmer-line" />
@@ -175,8 +174,7 @@ export function MatchScorecardPanel({
       </div>
     );
   }
-
-  if (error && !stats) {
+  if (error) {
     return (
       <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-5 text-xs text-amber-200">
         <span>{error}</span>
@@ -192,20 +190,20 @@ export function MatchScorecardPanel({
       </div>
     );
   }
+  return null;
+}
 
-  if (!stats) return null;
-
-  const activeHighlights: MatchHighlight[] =
-    hlTab === "all" ? stats.highlights : stats.highlightsByCategory[hlTab] || [];
-
-  const counts: Record<HighlightTab, number> = {
-    all: stats.highlights.length,
-    centuries: stats.highlightsByCategory.centuries.length,
-    halfCenturies: stats.highlightsByCategory.halfCenturies.length,
-    catchOuts: stats.highlightsByCategory.catchOuts.length,
-    wickets: stats.highlightsByCategory.wickets.length,
-    boundaries: stats.highlightsByCategory.boundaries.length,
-  };
+export function MatchScorecardPanel({
+  stats,
+  loading,
+  error,
+  onRetry,
+  title = "Full Match Scorecard",
+  compact = false,
+}: MatchScorecardPanelProps) {
+  if (!stats) {
+    return <StateNotice loading={loading} error={error} onRetry={onRetry} />;
+  }
 
   return (
     <div className="space-y-4">
@@ -213,7 +211,7 @@ export function MatchScorecardPanel({
         <div className="flex items-center gap-2">
           <Trophy className="h-4 w-4 text-white" />
           <h2 className="text-sm font-semibold text-white">
-            {title} ({stats.innings.length} {stats.innings.length === 1 ? "Innings" : "Innings"})
+            {title} ({stats.innings.length} Innings)
           </h2>
         </div>
         {stats.result && (
@@ -230,77 +228,103 @@ export function MatchScorecardPanel({
           <InningsCard key={inn.scorecard.innings} inn={inn} compact={compact} />
         ))}
       </div>
+    </div>
+  );
+}
 
-      {/* Stored Match Highlights (100s, 50s, Catch Outs, Wickets, Boundaries) */}
-      <div className="glass-card rounded-[24px] p-4 sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Award className="h-4 w-4 text-amber-300" />
-            <h3 className="text-sm font-semibold text-white">Match Highlights</h3>
-          </div>
-          <div
-            role="tablist"
-            aria-label="Highlight filters"
-            className="flex flex-wrap gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
-          >
-            {HIGHLIGHT_TABS.map((t) => {
-              const active = hlTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setHlTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition ${
-                    active ? "cta-white" : "text-zinc-400 hover:text-white"
+export function MatchHighlightsPanel({
+  stats,
+  loading,
+  error,
+  onRetry,
+}: Omit<MatchScorecardPanelProps, "title" | "compact">) {
+  const [hlTab, setHlTab] = useState<HighlightTab>("all");
+
+  if (!stats) {
+    return <StateNotice loading={loading} error={error} onRetry={onRetry} />;
+  }
+
+  const activeHighlights: MatchHighlight[] =
+    hlTab === "all" ? stats.highlights : stats.highlightsByCategory[hlTab] || [];
+
+  const counts: Record<HighlightTab, number> = {
+    all: stats.highlights.length,
+    centuries: stats.highlightsByCategory.centuries.length,
+    halfCenturies: stats.highlightsByCategory.halfCenturies.length,
+    catchOuts: stats.highlightsByCategory.catchOuts.length,
+    wickets: stats.highlightsByCategory.wickets.length,
+    boundaries: stats.highlightsByCategory.boundaries.length,
+  };
+
+  return (
+    <div className="glass-card rounded-[24px] p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Award className="h-4 w-4 text-amber-300" />
+          <h3 className="text-sm font-semibold text-white">Match Highlights</h3>
+        </div>
+        <div
+          role="tablist"
+          aria-label="Highlight filters"
+          className="flex flex-wrap gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
+        >
+          {HIGHLIGHT_TABS.map((t) => {
+            const active = hlTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setHlTab(t.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition ${
+                  active ? "cta-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`tabular-nums rounded-full px-1.5 py-px text-[10px] ${
+                    active ? "bg-zinc-950/15 text-zinc-900" : "bg-white/[0.08] text-zinc-300"
                   }`}
                 >
-                  <span>{t.label}</span>
-                  <span
-                    className={`tabular-nums rounded-full px-1.5 py-px text-[10px] ${
-                      active ? "bg-zinc-950/15 text-zinc-900" : "bg-white/[0.08] text-zinc-300"
-                    }`}
-                  >
-                    {counts[t.id]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  {counts[t.id]}
+                </span>
+              </button>
+            );
+          })}
         </div>
-
-        {activeHighlights.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-500">
-            <Sparkles className="h-3.5 w-3.5" />
-            No highlights recorded in this category yet.
-          </div>
-        ) : (
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {activeHighlights.map((h, idx) => {
-              const badge = highlightBadge(h);
-              return (
-                <li
-                  key={`${h.seq}-${h.type}-${idx}`}
-                  className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2.5 text-xs"
-                >
-                  <span
-                    className={`shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
-                  >
-                    {badge.label}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-zinc-200">{h.description}</p>
-                    <p className="tabular-nums mt-0.5 text-[10px] text-zinc-500">
-                      Inn {h.innings} · seq #{h.seq}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
       </div>
+
+      {activeHighlights.length === 0 ? (
+        <div className="flex items-center justify-center gap-2 py-8 text-xs text-zinc-500">
+          <Sparkles className="h-3.5 w-3.5" />
+          No highlights recorded in this category yet.
+        </div>
+      ) : (
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {activeHighlights.map((h, idx) => {
+            const badge = highlightBadge(h);
+            return (
+              <li
+                key={`${h.seq}-${h.type}-${idx}`}
+                className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2.5 text-xs"
+              >
+                <span
+                  className={`shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
+                >
+                  {badge.label}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-zinc-200">{h.description}</p>
+                  <p className="tabular-nums mt-0.5 text-[10px] text-zinc-500">
+                    Inn {h.innings} · seq #{h.seq}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
