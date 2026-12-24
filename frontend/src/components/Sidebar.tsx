@@ -28,6 +28,7 @@ interface SidebarProps {
   progressPct: number;
   user: User | null;
   isAdmin?: boolean;
+  isLive?: boolean;
   onOpenAuth: () => void;
   onOpenSearch: () => void;
 }
@@ -51,6 +52,7 @@ export function Sidebar({
   progressPct,
   user,
   isAdmin = false,
+  isLive = true,
   onOpenAuth,
   onOpenSearch,
 }: SidebarProps) {
@@ -70,7 +72,7 @@ export function Sidebar({
       id: "live",
       label: "Live",
       icon: Activity,
-      badge: `O${openOver}`,
+      badge: isLive ? `O${openOver}` : undefined,
       badgeKind: "glass",
       hasSubmenu: true,
     },

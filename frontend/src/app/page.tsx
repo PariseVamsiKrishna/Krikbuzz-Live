@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, Plus, Radio, Search, User as UserIcon, WifiOff, X } from "lucide-react";
+import { Bell, BellOff, Radio, Search, User as UserIcon, WifiOff, X } from "lucide-react";
 import { AdminStudioView } from "@/components/AdminStudioView";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { AskAiView } from "@/components/AskAiView";
@@ -10,7 +10,6 @@ import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
 import { LiveFeedView } from "@/components/LiveFeedView";
 import { MatchesBoardView } from "@/components/MatchesBoardView";
-import { MatchSwitcher } from "@/components/MatchSwitcher";
 import { MobileNav } from "@/components/MobileNav";
 import { OverviewView } from "@/components/OverviewView";
 import { PredictionsView } from "@/components/PredictionsView";
@@ -33,7 +32,7 @@ const BOARD_PAGE_SIZE = 6;
 
 const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   home: { title: "Matches", desc: "Live, upcoming and completed matches" },
-  live: { title: "Live", desc: "Live score, ball-by-ball commentary & over prediction" },
+  live: { title: "Live", desc: "Score, ball-by-ball commentary & scorecard" },
   stats: { title: "Stats", desc: "Match charts, batting & bowling scorecards" },
   team: { title: "Team", desc: "Squads and playing lineups" },
   ask: { title: "Ask AI", desc: "Live match context synced for grounded explanations" },
@@ -160,7 +159,6 @@ function AuthenticatedMatchCentre({
   const [searchQuery, setSearchQuery] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
-  const [simulating, setSimulating] = useState(false);
   const [fullStats, setFullStats] = useState<MatchFullStats | null>(null);
   const [fullStatsLoading, setFullStatsLoading] = useState(false);
   const [fullStatsError, setFullStatsError] = useState<string | null>(null);
@@ -206,7 +204,6 @@ function AuthenticatedMatchCentre({
   );
 
   const {
-    matches,
     adminMatches,
     match,
     scorecard,
@@ -226,7 +223,6 @@ function AuthenticatedMatchCentre({
     fetchCategoryPage,
     fetchMatchFullStats,
     askMatch,
-    simulateNextBall,
     createMatch,
     updateMatch,
     postBall,
@@ -316,17 +312,11 @@ function AuthenticatedMatchCentre({
     }
   }
 
-  async function handleSimulate() {
-    if (user.role !== "admin" || !selectedMatchId) return;
-    setSimulating(true);
-    try {
-      await simulateNextBall(token);
-    } finally {
-      setSimulating(false);
-    }
-  }
-
   const isBoard = selectedMatchId === null && activeView !== "admin";
+  const matchStatusUpper = (match?.status || "").toUpperCase();
+  const isMatchLive = matchStatusUpper === "LIVE";
+  const isMatchCompleted = matchStatusUpper === "COMPLETED";
+  const isMatchUpcoming = matchStatusUpper === "UPCOMING";
 
   const loadBoardPage = useCallback(
     async (category: MatchCategory, page: number) => {
@@ -495,6 +485,7 @@ function AuthenticatedMatchCentre({
           progressPct={progressPct}
           user={user}
           isAdmin={user.role === "admin"}
+          isLive={isMatchLive}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
@@ -521,26 +512,51 @@ function AuthenticatedMatchCentre({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {selectedMatchId && activeView !== "admin" && (
-                <MatchSwitcher
-                  matches={matches}
-                  selectedMatchId={selectedMatchId}
-                  onSelect={openMatch}
-                />
+              {selectedMatchId && activeView !== "admin" && match && (
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white backdrop-blur-xl">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isMatchLive
+                        ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                        : isMatchUpcoming
+                        ? "bg-amber-400"
+                        : "bg-zinc-500"
+                    }`}
+                  />
+                  <span className="max-w-[180px] truncate">
+                    {match.teamA} vs {match.teamB}
+                  </span>
+                </span>
               )}
 
               <span
                 role="status"
                 aria-live="polite"
                 className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-xl ${
-                  connectionState === "live" || connectionState === "mock"
+                  isMatchCompleted
+                    ? "border-white/15 bg-white/[0.05] text-zinc-300"
+                    : isMatchUpcoming
+                    ? "border-amber-500/35 bg-amber-500/15 text-amber-300"
+                    : connectionState === "live" || connectionState === "mock"
                     ? "border-white/15 bg-white/[0.05] text-zinc-100"
                     : connectionState === "reconnecting"
                     ? "border-amber-500/35 bg-amber-500/15 text-amber-300"
                     : "border-rose-500/35 bg-rose-500/15 text-rose-300"
                 }`}
               >
-                {connectionState === "offline" ? (
+                {isMatchCompleted ? (
+                  <>
+                    <span className="h-2 w-2 rounded-full bg-zinc-400" />
+                    <span className="tabular-nums">
+                      Completed · {scorecard?.overs ?? "0.0"} ov
+                    </span>
+                  </>
+                ) : isMatchUpcoming ? (
+                  <>
+                    <span className="h-2 w-2 rounded-full bg-amber-400" />
+                    Upcoming
+                  </>
+                ) : connectionState === "offline" ? (
                   <>
                     <WifiOff className="h-3.5 w-3.5" />
                     Offline
@@ -582,18 +598,6 @@ function AuthenticatedMatchCentre({
               >
                 <UserIcon className="h-4 w-4" />
               </button>
-
-              {user.role === "admin" && selectedMatchId && activeView !== "admin" && (
-                <button
-                  type="button"
-                  onClick={handleSimulate}
-                  disabled={simulating}
-                  className="cta-white inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60 sm:text-[13px]"
-                >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
-                  {simulating ? "Bowling..." : "Simulate Ball"}
-                </button>
-              )}
             </div>
           </header>
 
@@ -668,13 +672,13 @@ function AuthenticatedMatchCentre({
                     </div>
                   </div>
 
-                  {/* Commentary + Current/Next Over Prediction */}
-                  <div className="grid gap-4 xl:grid-cols-[1.55fr_1fr]">
+                  {/* Commentary (+ Next Over Prediction for LIVE matches only) */}
+                  <div className={`grid gap-4 ${isMatchLive ? "xl:grid-cols-[1.55fr_1fr]" : "grid-cols-1"}`}>
                     <LiveFeedView
                       balls={balls}
                       scorecard={scorecard}
                       inningsSummaries={inningsSummaries}
-                      isCompleted={match?.status === "COMPLETED"}
+                      isCompleted={isMatchCompleted}
                       fullStats={fullStats?.matchId === selectedMatchId ? fullStats : null}
                       fullStatsLoading={fullStatsLoading}
                       fullStatsError={fullStatsError}
@@ -686,18 +690,20 @@ function AuthenticatedMatchCentre({
                       searchQuery={searchQuery}
                       loading={loading}
                     />
-                    <PredictionsView
-                      mode="predict"
-                      stacked
-                      match={match}
-                      myPredictions={myPredictions}
-                      leaderboard={leaderboard}
-                      user={user}
-                      isMockMode={isMockMode}
-                      token={token}
-                      onSubmitPrediction={submitPrediction}
-                      onRequireAuth={() => setAuthOpen(true)}
-                    />
+                    {isMatchLive && (
+                      <PredictionsView
+                        mode="predict"
+                        stacked
+                        match={match}
+                        myPredictions={myPredictions}
+                        leaderboard={leaderboard}
+                        user={user}
+                        isMockMode={isMockMode}
+                        token={token}
+                        onSubmitPrediction={submitPrediction}
+                        onRequireAuth={() => setAuthOpen(true)}
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -714,7 +720,6 @@ function AuthenticatedMatchCentre({
                   }
                   balls={balls}
                   overStats={overStats}
-                  onNavigate={handleSelectView}
                 />
               )}
 

@@ -3,17 +3,16 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
-  ArrowRight,
+  ChevronDown,
   Flame,
   Gauge,
-  Sparkles,
   TrendingUp,
   Zap,
 } from "lucide-react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { MatchScorecardPanel } from "@/components/MatchScorecardPanel";
 import { OVERS_PER_INNINGS } from "@/lib/mockEngine";
-import { Ball, MatchData, MatchFullStats, NavView, OverStat, Scorecard } from "@/types/krikbuzz";
+import { Ball, MatchData, MatchFullStats, OverStat, Scorecard } from "@/types/krikbuzz";
 
 interface OverviewViewProps {
   match: MatchData | null;
@@ -24,7 +23,6 @@ interface OverviewViewProps {
   onRetryFullStats?: () => void;
   balls: Ball[];
   overStats: OverStat[];
-  onNavigate: (view: NavView) => void;
 }
 
 function ballChipStyle(ball: Ball) {
@@ -46,18 +44,67 @@ export function OverviewView({
   onRetryFullStats,
   balls,
   overStats,
-  onNavigate,
 }: OverviewViewProps) {
   const [hoveredOver, setHoveredOver] = useState<number | null>(null);
   const [selectedInnings, setSelectedInnings] = useState<number | null>(null);
 
   const availableInnings = fullStats?.innings || [];
+  const fallbackInningsNums = (() => {
+    const nums = new Set<number>();
+    for (const b of balls) nums.add(b.innings);
+    if (match?.currentInnings === 2) {
+      nums.add(1);
+      nums.add(2);
+    } else if (nums.size === 0) {
+      nums.add(scorecard?.innings ?? match?.currentInnings ?? 1);
+    }
+    return Array.from(nums).sort((a, b) => a - b);
+  })();
+
+  const inningsNums =
+    availableInnings.length > 0
+      ? availableInnings.map((i) => i.scorecard.innings)
+      : fallbackInningsNums;
+
   const activeInningsNum =
-    selectedInnings && availableInnings.some((i) => i.scorecard.innings === selectedInnings)
+    selectedInnings && inningsNums.includes(selectedInnings)
       ? selectedInnings
       : scorecard?.innings ?? match?.currentInnings ?? 1;
+
   const activeInnStats = availableInnings.find((i) => i.scorecard.innings === activeInningsNum);
-  const displayScorecard = activeInnStats?.scorecard ?? scorecard;
+  const fallbackBalls = balls
+    .filter((b) => b.innings === activeInningsNum)
+    .sort((a, b) => a.seq - b.seq);
+  const fallbackRuns = fallbackBalls.reduce((s, b) => s + b.totalRuns, 0);
+  const fallbackWickets = fallbackBalls.filter((b) => b.isWicket).length;
+  const fallbackLegal = fallbackBalls.filter((b) => b.isLegal).length;
+  const fallbackOversStr = `${Math.floor(fallbackLegal / 6)}.${fallbackLegal % 6}`;
+  const fallbackTeam =
+    activeInningsNum === 1
+      ? match?.battingTeam && match.currentInnings === 1
+        ? match.battingTeam
+        : match?.teamA
+      : match?.bowlingTeam && match.currentInnings === 1
+      ? match.bowlingTeam
+      : scorecard?.battingTeam ?? match?.teamB;
+
+  const displayScorecard = activeInnStats?.scorecard ?? (
+    activeInningsNum === (scorecard?.innings ?? match?.currentInnings ?? 1)
+      ? scorecard
+      : fallbackBalls.length > 0
+      ? {
+          innings: activeInningsNum,
+          battingTeam: fallbackTeam,
+          runs: fallbackRuns,
+          wickets: fallbackWickets,
+          legalBalls: fallbackLegal,
+          overs: fallbackOversStr,
+          runRate: fallbackLegal > 0 ? Math.round(((fallbackRuns * 6) / fallbackLegal) * 100) / 100 : 0,
+          target: null,
+          currentOver: Math.max(1, Math.ceil(fallbackLegal / 6)),
+        }
+      : null
+  );
 
   const runs = displayScorecard?.runs ?? 0;
   const wickets = displayScorecard?.wickets ?? 0;
@@ -66,11 +113,13 @@ export function OverviewView({
   const oversStr = displayScorecard?.overs ?? "0.0";
   const oversNumeric = parseFloat(oversStr) || 0;
   const target = displayScorecard?.target ?? null;
-  const innings = displayScorecard?.innings ?? match?.currentInnings ?? 1;
+  const innings = displayScorecard?.innings ?? activeInningsNum;
+  const isCompleted = (match?.status || fullStats?.status || "").toUpperCase() === "COMPLETED";
+  const isUpcoming = (match?.status || fullStats?.status || "").toUpperCase() === "UPCOMING";
   const currentOver =
     activeInnStats && activeInnStats.scorecard.innings !== match?.currentInnings
       ? activeInnStats.scorecard.currentOver ?? Math.max(1, Math.ceil(legalBalls / 6))
-      : match?.currentOver ?? Math.floor(legalBalls / 6) + 1;
+      : displayScorecard?.currentOver ?? match?.currentOver ?? Math.floor(legalBalls / 6) + 1;
 
   const activeOverStats: OverStat[] = activeInnStats
     ? activeInnStats.overSummaries.map((o) => ({
@@ -79,11 +128,23 @@ export function OverviewView({
         wickets: o.wickets,
         balls: o.legalBalls,
       }))
-    : overStats;
+    : activeInningsNum === (scorecard?.innings ?? match?.currentInnings ?? 1)
+    ? overStats
+    : Array.from(
+        fallbackBalls.reduce((map, b) => {
+          const prev = map.get(b.over) || { over: b.over, runs: 0, wickets: 0, balls: 0 };
+          prev.runs += b.totalRuns;
+          if (b.isWicket) prev.wickets += 1;
+          if (b.isLegal) prev.balls += 1;
+          map.set(b.over, prev);
+          return map;
+        }, new Map<number, OverStat>()).values()
+      ).sort((a, b) => a.over - b.over);
 
-  const lastSix = balls.slice(0, 6).reverse();
-  const latestThree = balls.slice(0, 3);
-  const lastBall = balls[0];
+  const lastSix = (activeInnStats || activeInningsNum !== (scorecard?.innings ?? 1)
+    ? fallbackBalls.slice(-6)
+    : balls.slice(0, 6).reverse());
+  const lastBall = lastSix[lastSix.length - 1];
 
   const oversPerInnings = fullStats?.oversPerInnings ?? match?.oversPerInnings ?? OVERS_PER_INNINGS;
   const totalLegalBalls = oversPerInnings * 6;
@@ -114,39 +175,39 @@ export function OverviewView({
 
   return (
     <div className="space-y-4">
-      {/* Innings switcher for charts when both innings exist */}
-      {availableInnings.length > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="Chart innings filter"
-            className="inline-flex gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
+      {/* Innings dropdown selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative inline-flex items-center">
+          <label htmlFor="stats-innings-select" className="mr-2 text-xs font-medium text-zinc-400">
+            Innings
+          </label>
+          <select
+            id="stats-innings-select"
+            value={activeInningsNum}
+            onChange={(e) => setSelectedInnings(Number(e.target.value))}
+            className="appearance-none rounded-full border border-white/15 bg-zinc-900/90 py-1.5 pl-3.5 pr-9 text-xs font-semibold text-white backdrop-blur-xl transition hover:border-white/30 focus:border-white/40 focus:outline-none"
           >
-            {availableInnings.map((inn) => {
-              const active = inn.scorecard.innings === activeInningsNum;
+            {inningsNums.map((num) => {
+              const info = availableInnings.find((i) => i.scorecard.innings === num)?.scorecard;
+              const label =
+                num === 1
+                  ? `1st Innings${info ? ` · ${info.battingTeam} (${info.runs}/${info.wickets})` : ""}`
+                  : `2nd Innings${info ? ` · ${info.battingTeam} (${info.runs}/${info.wickets})` : ""}`;
               return (
-                <button
-                  key={inn.scorecard.innings}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setSelectedInnings(inn.scorecard.innings)}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                    active ? "cta-white" : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Inn {inn.scorecard.innings} · {inn.scorecard.battingTeam} ({inn.scorecard.runs}/{inn.scorecard.wickets})
-                </button>
+                <option key={num} value={num} className="bg-zinc-950 text-white">
+                  {label}
+                </option>
               );
             })}
-          </div>
-          {fullStats?.result && (
-            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
-              {fullStats.result}
-            </span>
-          )}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-zinc-400" />
         </div>
-      )}
+        {fullStats?.result && (
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+            {fullStats.result}
+          </span>
+        )}
+      </div>
 
       {/* Top 3-Column KPI Bento Row */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -265,9 +326,19 @@ export function OverviewView({
               <h2 className="text-[15px] font-semibold tracking-tight text-white">Runs per over</h2>
               <p className="text-[11px] text-zinc-500">Hover any bar for over breakdown</p>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-400">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                isCompleted || isUpcoming || activeInningsNum !== match?.currentInnings
+                  ? "border-white/15 bg-white/[0.05] text-zinc-300"
+                  : "border-emerald-500/25 bg-emerald-500/15 text-emerald-400"
+              }`}
+            >
               <TrendingUp className="h-3.5 w-3.5" />
-              Over {currentOver} Live
+              {isCompleted || activeInningsNum !== match?.currentInnings
+                ? `Over ${currentOver} Final`
+                : isUpcoming
+                ? "Not Started"
+                : `Over ${currentOver} Live`}
             </span>
           </div>
 
@@ -413,77 +484,6 @@ export function OverviewView({
           </div>
         </motion.div>
       </div>
-
-      {/* Bottom Compact Live Strip */}
-      <motion.div
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, delay: 0.24 }}
-        className="glass-card rounded-[24px] p-4 sm:p-5"
-      >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-white" />
-            <h2 className="text-[14px] font-semibold text-white">Latest Deliveries</h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate("live")}
-              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
-            >
-              Live Commentary
-              <ArrowRight className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate("ask")}
-              className="cta-white rounded-full px-3 py-1 text-[11px] font-semibold transition hover:brightness-95"
-            >
-              Ask AI
-            </button>
-          </div>
-        </div>
-
-        <div className="grid gap-2.5 md:grid-cols-3">
-          {latestThree.length === 0 ? (
-            <p className="col-span-3 py-4 text-center text-xs text-zinc-500">
-              Waiting for the next live delivery...
-            </p>
-          ) : (
-            latestThree.map((b) => {
-              const chip = ballChipStyle(b);
-              return (
-                <div
-                  key={b.seq}
-                  className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3 transition hover:border-white/[0.14] hover:bg-white/[0.05]"
-                >
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="tabular-nums text-[11px] font-medium text-zinc-400">
-                      Ov {b.over - 1}.{b.ballInOver} · {b.batterName}
-                    </span>
-                    <span
-                      className={`tabular-nums rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${chip.cls}`}
-                    >
-                      {chip.label}
-                    </span>
-                  </div>
-                  {b.aiCommentary ? (
-                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
-                      {b.aiCommentary}
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5 py-1">
-                      <div className="h-2.5 w-full rounded shimmer-line" />
-                      <div className="h-2.5 w-2/3 rounded shimmer-line" />
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </motion.div>
 
       {/* Full Both-Innings Match Scorecard & Highlights (via /api/matches/{id}/stats) */}
       <MatchScorecardPanel

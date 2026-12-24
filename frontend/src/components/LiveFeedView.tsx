@@ -145,7 +145,7 @@ export function LiveFeedView({
           error={fullStatsError}
           onRetry={onRetryFullStats}
           title={isCompleted ? "Completed Match Scorecard" : "Match Scorecard"}
-          compact
+          compact={!isCompleted}
         />
       )}
 
