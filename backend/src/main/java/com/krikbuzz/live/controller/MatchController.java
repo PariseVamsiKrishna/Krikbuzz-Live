@@ -2,6 +2,7 @@ package com.krikbuzz.live.controller;
 
 import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.MatchDto;
+import com.krikbuzz.live.dto.MatchFullStatsDto;
 import com.krikbuzz.live.dto.SimulateBallRequest;
 import com.krikbuzz.live.service.BallIngestionService;
 import com.krikbuzz.live.service.MatchService;
@@ -52,6 +53,11 @@ public class MatchController {
             @RequestParam(name = "since", defaultValue = "0") int since
     ) {
         return Map.of("balls", matchService.getBallsSince(matchId, since));
+    }
+
+    @GetMapping({"/{id}/stats", "/{id}/scorecard"})
+    public MatchFullStatsDto getMatchFullStats(@PathVariable("id") String matchId) {
+        return matchService.getMatchFullStats(matchId);
     }
 
     @PostMapping("/{id}/simulate")

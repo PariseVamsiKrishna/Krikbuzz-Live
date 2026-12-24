@@ -24,6 +24,7 @@ import {
   CategoryMatchesPage,
   FeedFilter,
   MatchCategory,
+  MatchFullStats,
   NavView,
   User,
 } from "@/types/krikbuzz";
@@ -160,6 +161,9 @@ function AuthenticatedMatchCentre({
   const [authOpen, setAuthOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [simulating, setSimulating] = useState(false);
+  const [fullStats, setFullStats] = useState<MatchFullStats | null>(null);
+  const [fullStatsLoading, setFullStatsLoading] = useState(false);
+  const [fullStatsError, setFullStatsError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -220,6 +224,7 @@ function AuthenticatedMatchCentre({
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,
+    fetchMatchFullStats,
     askMatch,
     simulateNextBall,
     createMatch,
@@ -243,8 +248,35 @@ function AuthenticatedMatchCentre({
     }
   }, [activeView, user.role, token, refreshAdminMatches]);
 
+  const loadFullStats = useCallback(
+    async (targetId: string, kind: "stats" | "scorecard") => {
+      setFullStatsLoading(true);
+      setFullStatsError(null);
+      try {
+        const res = await fetchMatchFullStats(targetId, kind);
+        setFullStats(res);
+      } catch {
+        setFullStatsError("Could not load full match scorecard and stats.");
+      } finally {
+        setFullStatsLoading(false);
+      }
+    },
+    [fetchMatchFullStats]
+  );
+
+  useEffect(() => {
+    if (!selectedMatchId) {
+      setFullStats(null);
+      return;
+    }
+    if (activeView !== "stats" && activeView !== "live") return;
+    const kind = activeView === "stats" ? "stats" : "scorecard";
+    loadFullStats(selectedMatchId, kind);
+  }, [selectedMatchId, activeView, match?.lastSeq, match?.status, loadFullStats]);
+
   function openMatch(id: string) {
     setSelectedMatchId(id);
+    setFullStats(null);
     setActiveView("live");
   }
 
@@ -642,6 +674,13 @@ function AuthenticatedMatchCentre({
                       balls={balls}
                       scorecard={scorecard}
                       inningsSummaries={inningsSummaries}
+                      isCompleted={match?.status === "COMPLETED"}
+                      fullStats={fullStats?.matchId === selectedMatchId ? fullStats : null}
+                      fullStatsLoading={fullStatsLoading}
+                      fullStatsError={fullStatsError}
+                      onRetryFullStats={() =>
+                        selectedMatchId && loadFullStats(selectedMatchId, "scorecard")
+                      }
                       filter={feedFilter}
                       onChangeFilter={setFeedFilter}
                       searchQuery={searchQuery}
@@ -667,6 +706,12 @@ function AuthenticatedMatchCentre({
                 <OverviewView
                   match={match}
                   scorecard={scorecard}
+                  fullStats={fullStats?.matchId === selectedMatchId ? fullStats : null}
+                  fullStatsLoading={fullStatsLoading}
+                  fullStatsError={fullStatsError}
+                  onRetryFullStats={() =>
+                    selectedMatchId && loadFullStats(selectedMatchId, "stats")
+                  }
                   balls={balls}
                   overStats={overStats}
                   onNavigate={handleSelectView}

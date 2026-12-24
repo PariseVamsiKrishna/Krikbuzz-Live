@@ -2,7 +2,11 @@ package com.krikbuzz.live.service;
 
 import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.BallScorecardSnapshot;
+import com.krikbuzz.live.dto.InningsFullStatsDto;
 import com.krikbuzz.live.dto.MatchDto;
+import com.krikbuzz.live.dto.MatchFullStatsDto;
+import com.krikbuzz.live.dto.MatchHighlightDto;
+import com.krikbuzz.live.dto.OverSummaryDto;
 import com.krikbuzz.live.dto.ScorecardDto;
 import com.krikbuzz.live.entity.Ball;
 import com.krikbuzz.live.entity.Match;
@@ -21,17 +25,20 @@ public class MatchService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final ScorecardCalculator scorecardCalculator;
+    private final MatchHighlightService highlightService;
     private final ObjectMapper objectMapper;
 
     public MatchService(
             MatchRepository matchRepository,
             BallRepository ballRepository,
             ScorecardCalculator scorecardCalculator,
+            MatchHighlightService highlightService,
             ObjectMapper objectMapper
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
+        this.highlightService = highlightService;
         this.objectMapper = objectMapper;
     }
 
@@ -72,6 +79,72 @@ public class MatchService {
             }
         }
         return scorecardCalculator.toBallDtosWithSnapshots(balls, baseline);
+    }
+
+    @Transactional(readOnly = true)
+    public MatchFullStatsDto getMatchFullStats(String matchId) {
+        Match match = matchRepository.findById(matchId)
+                .orElseThrow(() -> AppException.notFound("Match not found: " + matchId));
+        int cycle = match.getMatchCycle();
+        List<Ball> inn1Balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(matchId, cycle, (short) 1);
+        List<Ball> inn2Balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(matchId, cycle, (short) 2);
+
+        List<MatchHighlightDto> allHighlights = highlightService.getHighlightsForCycle(matchId, cycle, inn1Balls, inn2Balls);
+        List<MatchHighlightDto> inn1Highlights = allHighlights.stream().filter(h -> h.innings() == 1).toList();
+        List<MatchHighlightDto> inn2Highlights = allHighlights.stream().filter(h -> h.innings() == 2).toList();
+
+        List<InningsFullStatsDto> inningsStats = new ArrayList<>();
+        inningsStats.add(buildInningsStats(match, inn1Balls, 1, null, inn1Highlights));
+        int inn1Total = inn1Balls.stream().mapToInt(Ball::getTotalRuns).sum();
+        if (!inn2Balls.isEmpty() || match.getCurrentInnings() == 2) {
+            inningsStats.add(buildInningsStats(match, inn2Balls, 2, inn1Total + 1, inn2Highlights));
+        }
+
+        return new MatchFullStatsDto(
+                match.getId(),
+                match.getTeamA(),
+                match.getTeamB(),
+                match.getStatus(),
+                match.getVenue(),
+                match.getTossInfo(),
+                match.getOversPerInnings(),
+                match.getCurrentInnings(),
+                cycle,
+                computeResult(match, cycle),
+                inningsStats,
+                allHighlights,
+                highlightService.categorize(allHighlights)
+        );
+    }
+
+    private InningsFullStatsDto buildInningsStats(
+            Match match,
+            List<Ball> inningsBalls,
+            int inningsNum,
+            Integer target,
+            List<MatchHighlightDto> highlights
+    ) {
+        int legalCount = 0;
+        int extras = 0;
+        int fours = 0;
+        int sixes = 0;
+        Map<Integer, int[]> byOver = new TreeMap<>();
+        for (Ball b : inningsBalls) {
+            if (b.isLegal()) legalCount++;
+            extras += b.getRunsExtras();
+            if (b.getRunsBatter() == 4) fours++;
+            else if (b.getRunsBatter() == 6) sixes++;
+            int[] agg = byOver.computeIfAbsent(b.getOverNumber(), k -> new int[3]);
+            agg[0] += b.getTotalRuns();
+            if (b.isWicket()) agg[1]++;
+            if (b.isLegal()) agg[2]++;
+        }
+        int lastOver = legalCount == 0 ? 1 : (legalCount / 6) + (legalCount % 6 == 0 ? 0 : 1);
+        ScorecardDto sc = scorecardCalculator.calculateScorecard(match, inningsBalls, inningsNum, target, lastOver);
+        List<OverSummaryDto> overs = byOver.entrySet().stream()
+                .map(e -> new OverSummaryDto(e.getKey(), e.getValue()[0], e.getValue()[1], e.getValue()[2]))
+                .toList();
+        return new InningsFullStatsDto(sc, extras, fours, sixes, overs, highlights);
     }
 
     public MatchDto toMatchDto(Match match) {

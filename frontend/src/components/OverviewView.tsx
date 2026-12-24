@@ -11,12 +11,17 @@ import {
   Zap,
 } from "lucide-react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { MatchScorecardPanel } from "@/components/MatchScorecardPanel";
 import { OVERS_PER_INNINGS } from "@/lib/mockEngine";
-import { Ball, MatchData, NavView, OverStat, Scorecard } from "@/types/krikbuzz";
+import { Ball, MatchData, MatchFullStats, NavView, OverStat, Scorecard } from "@/types/krikbuzz";
 
 interface OverviewViewProps {
   match: MatchData | null;
   scorecard: Scorecard | null;
+  fullStats?: MatchFullStats | null;
+  fullStatsLoading?: boolean;
+  fullStatsError?: string | null;
+  onRetryFullStats?: () => void;
   balls: Ball[];
   overStats: OverStat[];
   onNavigate: (view: NavView) => void;
@@ -35,38 +40,63 @@ function ballChipStyle(ball: Ball) {
 export function OverviewView({
   match,
   scorecard,
+  fullStats = null,
+  fullStatsLoading = false,
+  fullStatsError = null,
+  onRetryFullStats,
   balls,
   overStats,
   onNavigate,
 }: OverviewViewProps) {
   const [hoveredOver, setHoveredOver] = useState<number | null>(null);
+  const [selectedInnings, setSelectedInnings] = useState<number | null>(null);
 
-  const runs = scorecard?.runs ?? 0;
-  const wickets = scorecard?.wickets ?? 0;
-  const legalBalls = scorecard?.legalBalls ?? 0;
-  const crr = scorecard?.runRate ?? 0;
-  const oversStr = scorecard?.overs ?? "0.0";
+  const availableInnings = fullStats?.innings || [];
+  const activeInningsNum =
+    selectedInnings && availableInnings.some((i) => i.scorecard.innings === selectedInnings)
+      ? selectedInnings
+      : scorecard?.innings ?? match?.currentInnings ?? 1;
+  const activeInnStats = availableInnings.find((i) => i.scorecard.innings === activeInningsNum);
+  const displayScorecard = activeInnStats?.scorecard ?? scorecard;
+
+  const runs = displayScorecard?.runs ?? 0;
+  const wickets = displayScorecard?.wickets ?? 0;
+  const legalBalls = displayScorecard?.legalBalls ?? 0;
+  const crr = displayScorecard?.runRate ?? 0;
+  const oversStr = displayScorecard?.overs ?? "0.0";
   const oversNumeric = parseFloat(oversStr) || 0;
-  const target = scorecard?.target ?? null;
-  const innings = scorecard?.innings ?? match?.currentInnings ?? 1;
-  const currentOver = match?.currentOver ?? Math.floor(legalBalls / 6) + 1;
+  const target = displayScorecard?.target ?? null;
+  const innings = displayScorecard?.innings ?? match?.currentInnings ?? 1;
+  const currentOver =
+    activeInnStats && activeInnStats.scorecard.innings !== match?.currentInnings
+      ? activeInnStats.scorecard.currentOver ?? Math.max(1, Math.ceil(legalBalls / 6))
+      : match?.currentOver ?? Math.floor(legalBalls / 6) + 1;
+
+  const activeOverStats: OverStat[] = activeInnStats
+    ? activeInnStats.overSummaries.map((o) => ({
+        over: o.over,
+        runs: o.runs,
+        wickets: o.wickets,
+        balls: o.legalBalls,
+      }))
+    : overStats;
 
   const lastSix = balls.slice(0, 6).reverse();
   const latestThree = balls.slice(0, 3);
   const lastBall = balls[0];
 
-  const oversPerInnings = match?.oversPerInnings ?? OVERS_PER_INNINGS;
+  const oversPerInnings = fullStats?.oversPerInnings ?? match?.oversPerInnings ?? OVERS_PER_INNINGS;
   const totalLegalBalls = oversPerInnings * 6;
-  const currentOverRuns = overStats.find((o) => o.over === currentOver)?.runs ?? 0;
+  const currentOverRuns = activeOverStats.find((o) => o.over === currentOver)?.runs ?? 0;
   const projectedScore = legalBalls > 0 ? Math.round((runs * totalLegalBalls) / legalBalls) : 0;
   const runsNeeded = target != null ? Math.max(0, target - runs) : null;
   const ballsLeft = Math.max(0, totalLegalBalls - legalBalls);
 
   // Build balanced Manhattan chart slots starting from 5 overs and expanding as overs are bowled
-  const slotCount = Math.max(Math.min(oversPerInnings, 5), overStats.length, currentOver);
+  const slotCount = Math.max(Math.min(oversPerInnings, 5), activeOverStats.length, currentOver);
   const chartData: OverStat[] = Array.from({ length: slotCount }, (_, idx) => {
     const o = idx + 1;
-    return overStats.find((s) => s.over === o) || { over: o, runs: 0, wickets: 0, balls: 0 };
+    return activeOverStats.find((s) => s.over === o) || { over: o, runs: 0, wickets: 0, balls: 0 };
   });
   const maxRuns = Math.max(12, ...chartData.map((d) => d.runs));
 
@@ -84,6 +114,40 @@ export function OverviewView({
 
   return (
     <div className="space-y-4">
+      {/* Innings switcher for charts when both innings exist */}
+      {availableInnings.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Chart innings filter"
+            className="inline-flex gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
+          >
+            {availableInnings.map((inn) => {
+              const active = inn.scorecard.innings === activeInningsNum;
+              return (
+                <button
+                  key={inn.scorecard.innings}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedInnings(inn.scorecard.innings)}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    active ? "cta-white" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Inn {inn.scorecard.innings} · {inn.scorecard.battingTeam} ({inn.scorecard.runs}/{inn.scorecard.wickets})
+                </button>
+              );
+            })}
+          </div>
+          {fullStats?.result && (
+            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+              {fullStats.result}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Top 3-Column KPI Bento Row */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         {/* Card 1: Live Score */}
@@ -98,7 +162,7 @@ export function OverviewView({
               <Zap className="h-4 w-4" strokeWidth={2.3} />
             </span>
             <span className="text-xs font-medium text-zinc-400">
-              Score · {scorecard?.battingTeam || match?.teamA || "IND"}
+              Score · {displayScorecard?.battingTeam || match?.teamA || "IND"}
             </span>
           </div>
           <div className="flex items-baseline gap-2.5">
@@ -421,84 +485,14 @@ export function OverviewView({
         </div>
       </motion.div>
 
-      {/* Full Batting & Bowling Stats */}
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        <div className="glass-card overflow-x-auto rounded-[24px] p-4 sm:p-5">
-          <h2 className="mb-3 text-[14px] font-semibold text-white">
-            Batting Stats{scorecard?.battingTeam ? ` · ${scorecard.battingTeam}` : ""}
-          </h2>
-          {!scorecard?.batters || scorecard.batters.length === 0 ? (
-            <p className="py-4 text-center text-xs text-zinc-500">No batting stats recorded yet.</p>
-          ) : (
-            <table className="w-full min-w-[320px] text-left text-xs">
-              <thead>
-                <tr className="border-b border-white/[0.08] text-[10px] uppercase tracking-wider text-zinc-500">
-                  <th className="pb-2 font-semibold">Batter</th>
-                  <th className="pb-2 text-right font-semibold">R</th>
-                  <th className="pb-2 text-right font-semibold">B</th>
-                  <th className="pb-2 text-right font-semibold">4s</th>
-                  <th className="pb-2 text-right font-semibold">6s</th>
-                  <th className="pb-2 text-right font-semibold">SR</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06] tabular-nums">
-                {scorecard.batters.map((bat) => (
-                  <tr key={bat.name}>
-                    <td className="py-2 pr-2">
-                      <span className={bat.out ? "text-zinc-400" : "font-medium text-white"}>
-                        {bat.name}
-                        {!bat.out && <span className="ml-1 text-emerald-400">*</span>}
-                      </span>
-                      {bat.out && bat.wicketType && (
-                        <span className="ml-1.5 text-[10px] uppercase text-zinc-500">
-                          {bat.wicketType.replace("_", " ")}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 text-right font-semibold text-white">{bat.runs}</td>
-                    <td className="py-2 text-right text-zinc-400">{bat.balls}</td>
-                    <td className="py-2 text-right text-zinc-400">{bat.fours}</td>
-                    <td className="py-2 text-right text-zinc-400">{bat.sixes}</td>
-                    <td className="py-2 text-right text-zinc-300">{bat.strikeRate.toFixed(1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        <div className="glass-card overflow-x-auto rounded-[24px] p-4 sm:p-5">
-          <h2 className="mb-3 text-[14px] font-semibold text-white">
-            Bowling Stats{scorecard?.bowlingTeam ? ` · ${scorecard.bowlingTeam}` : ""}
-          </h2>
-          {!scorecard?.bowlers || scorecard.bowlers.length === 0 ? (
-            <p className="py-4 text-center text-xs text-zinc-500">No bowling stats recorded yet.</p>
-          ) : (
-            <table className="w-full min-w-[300px] text-left text-xs">
-              <thead>
-                <tr className="border-b border-white/[0.08] text-[10px] uppercase tracking-wider text-zinc-500">
-                  <th className="pb-2 font-semibold">Bowler</th>
-                  <th className="pb-2 text-right font-semibold">O</th>
-                  <th className="pb-2 text-right font-semibold">R</th>
-                  <th className="pb-2 text-right font-semibold">W</th>
-                  <th className="pb-2 text-right font-semibold">Econ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06] tabular-nums">
-                {scorecard.bowlers.map((bo) => (
-                  <tr key={bo.name}>
-                    <td className="py-2 pr-2 font-medium text-white">{bo.name}</td>
-                    <td className="py-2 text-right text-zinc-400">{bo.overs}</td>
-                    <td className="py-2 text-right text-zinc-300">{bo.runs}</td>
-                    <td className="py-2 text-right font-semibold text-white">{bo.wickets}</td>
-                    <td className="py-2 text-right text-zinc-300">{bo.economy.toFixed(2)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      {/* Full Both-Innings Match Scorecard & Highlights (via /api/matches/{id}/stats) */}
+      <MatchScorecardPanel
+        stats={fullStats}
+        loading={fullStatsLoading}
+        error={fullStatsError}
+        onRetry={onRetryFullStats}
+        title="Match Scorecard & Stats"
+      />
     </div>
   );
 }

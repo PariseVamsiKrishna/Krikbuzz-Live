@@ -7,6 +7,7 @@ import {
   MatchCategory,
   MatchContextPayload,
   MatchData,
+  MatchFullStats,
   Prediction,
   Scorecard,
   SimulateBallPayload,
@@ -96,6 +97,12 @@ export const api = {
       null,
       15000
     ),
+
+  getMatchStats: (matchId: string) =>
+    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/stats`, {}, null, 15000),
+
+  getMatchScorecard: (matchId: string) =>
+    request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {}, null, 15000),
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(

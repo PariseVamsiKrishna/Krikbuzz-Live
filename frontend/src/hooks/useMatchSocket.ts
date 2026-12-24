@@ -5,6 +5,7 @@ import { api, ApiClientError, FORCE_MOCK_MODE, WS_BASE } from "@/lib/api";
 import {
   answerMockQuestion,
   buildMatchSnapshot,
+  buildMockFullStats,
   commentaryForBall,
   createInitialMockState,
   MockEngineState,
@@ -21,6 +22,7 @@ import {
   MatchCategory,
   MatchContextPayload,
   MatchData,
+  MatchFullStats,
   OverStat,
   Prediction,
   Scorecard,
@@ -793,6 +795,18 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     return Array.from(byOver.values()).sort((a, b) => a.over - b.over);
   }, [balls, scorecard?.innings, match?.currentInnings]);
 
+  const fetchMatchFullStats = useCallback(
+    async (targetId: string, kind: "stats" | "scorecard" = "stats"): Promise<MatchFullStats> => {
+      if (isMockMode) {
+        seedDefaultMockEngines(mockEnginesRef.current);
+        const engine = mockEnginesRef.current.get(targetId) || createInitialMockState(targetId);
+        return buildMockFullStats(engine);
+      }
+      return kind === "scorecard" ? api.getMatchScorecard(targetId) : api.getMatchStats(targetId);
+    },
+    [isMockMode]
+  );
+
   return {
     matches,
     adminMatches,
@@ -812,6 +826,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,
+    fetchMatchFullStats,
     askMatch,
     simulateNextBall,
     createMatch,

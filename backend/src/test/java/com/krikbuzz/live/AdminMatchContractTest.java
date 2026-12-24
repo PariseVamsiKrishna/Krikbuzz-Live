@@ -352,4 +352,109 @@ class AdminMatchContractTest {
         assertEquals(HttpStatus.BAD_REQUEST, restTemplate.getForEntity(
                 "/api/matches/category/invalid", String.class).getStatusCode());
     }
+
+    @Test
+    void fullStatsAndScorecardExposeBothInningsAndStoreHighlights() throws Exception {
+        ResponseEntity<String> adminLogin = restTemplate.postForEntity(
+                "/api/auth/login",
+                Map.of("email", "admin@krikbuzz.live", "password", "AdminPassword123!"),
+                String.class
+        );
+        assertEquals(HttpStatus.OK, adminLogin.getStatusCode());
+        String adminToken = objectMapper.readTree(adminLogin.getBody()).get("token").asText();
+        HttpHeaders adminHeaders = jsonAuthHeaders(adminToken);
+
+        ResponseEntity<String> createRes = restTemplate.exchange(
+                "/api/admin/matches", HttpMethod.POST,
+                new HttpEntity<>(Map.of(
+                        "id", "stats-highlights-test",
+                        "teamA", "India",
+                        "teamB", "Australia",
+                        "battingFirst", "India",
+                        "oversPerInnings", 4,
+                        "mode", "MANUAL"
+                ), adminHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.CREATED, createRes.getStatusCode());
+
+        // 16 sixes (96) + 1 four (100) by V. Kohli -> HALF_CENTURY, CENTURY, SIX, FOUR
+        for (int i = 0; i < 16; i++) {
+            restTemplate.exchange(
+                    "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                    new HttpEntity<>(Map.of("runsBatter", 6, "extraType", "NONE", "isWicket", false,
+                            "batterName", "V. Kohli", "bowlerName", "M. Starc"), adminHeaders),
+                    String.class
+            );
+        }
+        restTemplate.exchange(
+                "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 4, "extraType", "NONE", "isWicket", false,
+                        "batterName", "V. Kohli", "bowlerName", "M. Starc"), adminHeaders),
+                String.class
+        );
+        // 1 CAUGHT out + 1 BOWLED out (ball 18 & 19)
+        restTemplate.exchange(
+                "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 0, "extraType", "NONE", "isWicket", true,
+                        "wicketType", "CAUGHT", "batterName", "V. Kohli", "bowlerName", "P. Cummins"), adminHeaders),
+                String.class
+        );
+        restTemplate.exchange(
+                "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 0, "extraType", "NONE", "isWicket", true,
+                        "wicketType", "BOWLED", "batterName", "R. Sharma", "bowlerName", "P. Cummins"), adminHeaders),
+                String.class
+        );
+        // Finish remaining 5 legal balls of innings 1 as dots (24 legal balls = 4 overs)
+        for (int i = 0; i < 5; i++) {
+            restTemplate.exchange(
+                    "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                    new HttpEntity<>(Map.of("runsBatter", 0, "extraType", "NONE", "isWicket", false,
+                            "batterName", "S. Yadav", "bowlerName", "P. Cummins"), adminHeaders),
+                    String.class
+            );
+        }
+        // Innings 2: Australia scores 4 + 1 wide, then mark match COMPLETED
+        restTemplate.exchange(
+                "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 4, "extraType", "NONE", "isWicket", false,
+                        "batterName", "T. Head", "bowlerName", "J. Bumrah"), adminHeaders),
+                String.class
+        );
+        restTemplate.exchange(
+                "/api/matches/stats-highlights-test/simulate", HttpMethod.POST,
+                new HttpEntity<>(Map.of("runsBatter", 0, "runsExtras", 1, "extraType", "WIDE", "isWicket", false,
+                        "batterName", "T. Head", "bowlerName", "J. Bumrah"), adminHeaders),
+                String.class
+        );
+        assertEquals(200, patchJson("/api/admin/matches/stats-highlights-test", adminToken,
+                Map.of("status", "COMPLETED")).statusCode());
+
+        // Single JSON REST endpoint returns BOTH innings + categorized highlights
+        ResponseEntity<String> statsRes = restTemplate.getForEntity("/api/matches/stats-highlights-test/stats", String.class);
+        assertEquals(HttpStatus.OK, statsRes.getStatusCode());
+        JsonNode stats = objectMapper.readTree(statsRes.getBody());
+        assertEquals("COMPLETED", stats.get("status").asText());
+        assertEquals(2, stats.get("innings").size());
+        assertEquals("India", stats.get("innings").get(0).get("scorecard").get("battingTeam").asText());
+        assertEquals(100, stats.get("innings").get(0).get("scorecard").get("runs").asInt());
+        assertEquals(2, stats.get("innings").get(0).get("scorecard").get("wickets").asInt());
+        assertEquals("Australia", stats.get("innings").get(1).get("scorecard").get("battingTeam").asText());
+        assertEquals(5, stats.get("innings").get(1).get("scorecard").get("runs").asInt());
+        assertEquals(1, stats.get("innings").get(1).get("extras").asInt());
+
+        JsonNode cats = stats.get("highlightsByCategory");
+        assertEquals(1, cats.get("halfCenturies").size());
+        assertEquals(1, cats.get("centuries").size());
+        assertEquals(1, cats.get("catchOuts").size());
+        assertEquals(2, cats.get("wickets").size());
+        assertEquals(18, cats.get("boundaries").size()); // 16 sixes + 2 fours across both innings
+
+        // /scorecard alias returns the identical structure and 404 on unknown match
+        ResponseEntity<String> scRes = restTemplate.getForEntity("/api/matches/stats-highlights-test/scorecard", String.class);
+        assertEquals(HttpStatus.OK, scRes.getStatusCode());
+        assertEquals(stats, objectMapper.readTree(scRes.getBody()));
+        assertEquals(HttpStatus.NOT_FOUND, restTemplate.getForEntity("/api/matches/no-such-match/stats", String.class).getStatusCode());
+    }
 }

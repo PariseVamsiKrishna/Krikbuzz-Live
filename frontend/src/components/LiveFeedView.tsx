@@ -2,12 +2,18 @@
 
 import { motion } from "framer-motion";
 import { Sparkles, Trophy } from "lucide-react";
-import { Ball, FeedFilter, InningsSummary, Scorecard } from "@/types/krikbuzz";
+import { MatchScorecardPanel } from "@/components/MatchScorecardPanel";
+import { Ball, FeedFilter, InningsSummary, MatchFullStats, Scorecard } from "@/types/krikbuzz";
 
 interface LiveFeedViewProps {
   balls: Ball[];
   scorecard: Scorecard | null;
   inningsSummaries: InningsSummary[];
+  isCompleted?: boolean;
+  fullStats?: MatchFullStats | null;
+  fullStatsLoading?: boolean;
+  fullStatsError?: string | null;
+  onRetryFullStats?: () => void;
   filter: FeedFilter;
   onChangeFilter: (filter: FeedFilter) => void;
   searchQuery: string;
@@ -33,6 +39,11 @@ export function LiveFeedView({
   balls,
   scorecard,
   inningsSummaries,
+  isCompleted = false,
+  fullStats = null,
+  fullStatsLoading = false,
+  fullStatsError = null,
+  onRetryFullStats,
   filter,
   onChangeFilter,
   searchQuery,
@@ -116,7 +127,7 @@ export function LiveFeedView({
         </div>
       )}
 
-      {filter === "summary" && inningsSummaries.length === 0 && (
+      {filter === "summary" && inningsSummaries.length === 0 && !isCompleted && (
         <div className="glass-card rounded-2xl p-8 text-center">
           <Trophy className="mx-auto mb-2 h-7 w-7 text-zinc-500" />
           <p className="text-sm font-semibold text-white">No innings summary yet</p>
@@ -126,8 +137,20 @@ export function LiveFeedView({
         </div>
       )}
 
-      {/* Compact Batting / Bowling Snapshot */}
-      {filter === "all" && scorecard && ((scorecard.batters?.length || 0) > 0 || (scorecard.bowlers?.length || 0) > 0) && (
+      {/* Full Both-Innings Scorecard & Highlights for Completed Matches */}
+      {(isCompleted || filter === "summary") && (fullStats || fullStatsLoading || fullStatsError) && (
+        <MatchScorecardPanel
+          stats={fullStats}
+          loading={fullStatsLoading}
+          error={fullStatsError}
+          onRetry={onRetryFullStats}
+          title={isCompleted ? "Completed Match Scorecard" : "Match Scorecard"}
+          compact
+        />
+      )}
+
+      {/* Compact Batting / Bowling Snapshot (live in-progress matches only) */}
+      {!isCompleted && filter === "all" && scorecard && ((scorecard.batters?.length || 0) > 0 || (scorecard.bowlers?.length || 0) > 0) && (
         <div className="grid gap-3 md:grid-cols-2">
           {scorecard.batters && scorecard.batters.length > 0 && (
             <div className="glass-card overflow-hidden rounded-2xl">

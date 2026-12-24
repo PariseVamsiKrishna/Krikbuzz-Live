@@ -228,3 +228,56 @@ export interface OverStat {
   wickets: number;
   balls: number;
 }
+
+export interface MatchHighlight {
+  id: number | null;
+  innings: number;
+  seq: number;
+  over: number;
+  ballInOver: number;
+  type: "FOUR" | "SIX" | "HALF_CENTURY" | "CENTURY" | "WICKET" | "CATCH_OUT" | string;
+  batterName: string;
+  bowlerName: string | null;
+  wicketType: string | null;
+  runs: number;
+  description: string;
+  createdAt: string;
+}
+
+export interface OverSummary {
+  over: number;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+}
+
+export interface InningsFullStats {
+  scorecard: Scorecard;
+  extras: number;
+  fours: number;
+  sixes: number;
+  overSummaries: OverSummary[];
+  highlights: MatchHighlight[];
+}
+
+export interface MatchFullStats {
+  matchId: string;
+  teamA: string;
+  teamB: string;
+  status: string;
+  venue: string | null;
+  tossInfo: string | null;
+  oversPerInnings: number;
+  currentInnings: number;
+  matchCycle: number;
+  result: string | null;
+  innings: InningsFullStats[];
+  highlights: MatchHighlight[];
+  highlightsByCategory: {
+    centuries: MatchHighlight[];
+    halfCenturies: MatchHighlight[];
+    wickets: MatchHighlight[];
+    catchOuts: MatchHighlight[];
+    boundaries: MatchHighlight[];
+  };
+}

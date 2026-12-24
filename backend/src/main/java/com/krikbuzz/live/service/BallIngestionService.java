@@ -30,6 +30,7 @@ public class BallIngestionService {
     private final BallRepository ballRepository;
     private final ScorecardCalculator scorecardCalculator;
     private final MatchStatusSyncService statusSyncService;
+    private final MatchHighlightService highlightService;
     private final CricketStateMachine stateMachine;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -42,6 +43,7 @@ public class BallIngestionService {
             BallRepository ballRepository,
             ScorecardCalculator scorecardCalculator,
             MatchStatusSyncService statusSyncService,
+            MatchHighlightService highlightService,
             CricketStateMachine stateMachine,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper,
@@ -51,6 +53,7 @@ public class BallIngestionService {
         this.ballRepository = ballRepository;
         this.scorecardCalculator = scorecardCalculator;
         this.statusSyncService = statusSyncService;
+        this.highlightService = highlightService;
         this.stateMachine = stateMachine;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -120,6 +123,7 @@ public class BallIngestionService {
         ball.setAiCommentary(customCommentary);
         ball.setCreatedAt(Instant.now());
         ballRepository.save(ball);
+        highlightService.recordHighlightsForBall(ball, existing);
 
         List<Ball> updated = new ArrayList<>(existing.size() + 1);
         updated.addAll(existing);

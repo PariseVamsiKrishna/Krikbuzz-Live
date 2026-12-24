@@ -3,9 +3,13 @@ import {
   BatterStat,
   BowlerStat,
   CreateMatchPayload,
+  InningsFullStats,
   InningsSummary,
   LeaderboardEntry,
   MatchData,
+  MatchFullStats,
+  MatchHighlight,
+  OverSummary,
   PlayerRole,
   Prediction,
   Scorecard,
@@ -817,4 +821,126 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
     done.simulatorPaused = true;
     map.set("sa-vs-pak", done);
   }
+}
+
+function extractMockHighlights(inningsBalls: Ball[]): MatchHighlight[] {
+  const batterRuns = new Map<string, number>();
+  const items: MatchHighlight[] = [];
+  for (const b of inningsBalls) {
+    const key = b.batterName.toLowerCase();
+    const before = batterRuns.get(key) || 0;
+    const after = before + b.runsBatter;
+    const overLabel = `${b.over - 1}.${b.ballInOver}`;
+
+    if (b.runsBatter === 4) {
+      items.push({
+        id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
+        type: "FOUR", batterName: b.batterName, bowlerName: b.bowlerName, wicketType: null,
+        runs: 4, description: `${overLabel} — FOUR by ${b.batterName} off ${b.bowlerName}`,
+        createdAt: b.createdAt,
+      });
+    } else if (b.runsBatter === 6) {
+      items.push({
+        id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
+        type: "SIX", batterName: b.batterName, bowlerName: b.bowlerName, wicketType: null,
+        runs: 6, description: `${overLabel} — SIX by ${b.batterName} off ${b.bowlerName}`,
+        createdAt: b.createdAt,
+      });
+    }
+    if (before < 50 && after >= 50) {
+      items.push({
+        id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
+        type: "HALF_CENTURY", batterName: b.batterName, bowlerName: b.bowlerName, wicketType: null,
+        runs: after, description: `${overLabel} — FIFTY! ${b.batterName} reaches ${after} runs`,
+        createdAt: b.createdAt,
+      });
+    }
+    if (before < 100 && after >= 100) {
+      items.push({
+        id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
+        type: "CENTURY", batterName: b.batterName, bowlerName: b.bowlerName, wicketType: null,
+        runs: after, description: `${overLabel} — CENTURY! ${b.batterName} reaches ${after} runs`,
+        createdAt: b.createdAt,
+      });
+    }
+    if (b.isWicket) {
+      const wt = (b.wicketType || "OUT").toUpperCase();
+      const outName = b.playerOut?.trim() || b.batterName;
+      const isCatch = wt === "CAUGHT";
+      items.push({
+        id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
+        type: isCatch ? "CATCH_OUT" : "WICKET", batterName: outName, bowlerName: b.bowlerName,
+        wicketType: wt, runs: 0,
+        description: `${overLabel} — ${isCatch ? "CAUGHT OUT! " : "OUT! "}${outName} (${wt.replace("_", " ").toLowerCase()}) b ${b.bowlerName}`,
+        createdAt: b.createdAt,
+      });
+    }
+    batterRuns.set(key, after);
+  }
+  return items;
+}
+
+export function buildMockFullStats(state: MockEngineState): MatchFullStats {
+  const inn1Balls = state.allBalls.filter((b) => b.innings === 1);
+  const inn2Balls = state.allBalls.filter((b) => b.innings === 2);
+
+  const buildInnings = (num: number, balls: Ball[], target: number | null): InningsFullStats => {
+    let legalCount = 0;
+    let extras = 0;
+    let fours = 0;
+    let sixes = 0;
+    const byOver = new Map<number, OverSummary>();
+    for (const b of balls) {
+      if (b.isLegal) legalCount++;
+      extras += b.runsExtras;
+      if (b.runsBatter === 4) fours++;
+      else if (b.runsBatter === 6) sixes++;
+      const cur = byOver.get(b.over) || { over: b.over, runs: 0, wickets: 0, legalBalls: 0 };
+      cur.runs += b.totalRuns;
+      if (b.isWicket) cur.wickets++;
+      if (b.isLegal) cur.legalBalls++;
+      byOver.set(b.over, cur);
+    }
+    const lastOver = legalCount === 0 ? 1 : Math.floor(legalCount / 6) + (legalCount % 6 === 0 ? 0 : 1);
+    const scorecard = buildScorecard(state, num, balls, lastOver, target);
+    const highlights = extractMockHighlights(balls);
+    return {
+      scorecard,
+      extras,
+      fours,
+      sixes,
+      overSummaries: Array.from(byOver.values()).sort((a, b) => a.over - b.over),
+      highlights,
+    };
+  };
+
+  const inn1 = buildInnings(1, inn1Balls, null);
+  const innList: InningsFullStats[] = [inn1];
+  if (inn2Balls.length > 0 || state.innings === 2) {
+    innList.push(buildInnings(2, inn2Balls, inn1.scorecard.runs + 1));
+  }
+  const allHighlights = innList.flatMap((i) => i.highlights).sort((a, b) => a.seq - b.seq);
+  const snap = buildMatchSnapshot(state);
+
+  return {
+    matchId: state.matchId,
+    teamA: state.teamA,
+    teamB: state.teamB,
+    status: state.status,
+    venue: state.venue,
+    tossInfo: state.tossInfo,
+    oversPerInnings: state.oversPerInnings,
+    currentInnings: state.innings,
+    matchCycle: 1,
+    result: snap.result ?? null,
+    innings: innList,
+    highlights: allHighlights,
+    highlightsByCategory: {
+      centuries: allHighlights.filter((h) => h.type === "CENTURY"),
+      halfCenturies: allHighlights.filter((h) => h.type === "HALF_CENTURY"),
+      wickets: allHighlights.filter((h) => h.type === "WICKET" || h.type === "CATCH_OUT"),
+      catchOuts: allHighlights.filter((h) => h.type === "CATCH_OUT"),
+      boundaries: allHighlights.filter((h) => h.type === "FOUR" || h.type === "SIX"),
+    },
+  };
 }
