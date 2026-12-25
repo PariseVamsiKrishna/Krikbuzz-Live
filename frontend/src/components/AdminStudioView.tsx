@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowLeftRight,
@@ -9,10 +9,12 @@ import {
   Copy,
   Pause,
   Play,
+  Plus,
   Radio,
   Send,
   ShieldAlert,
   Sparkles,
+  Trophy,
   Users,
   Wand2,
   Zap,
@@ -30,7 +32,7 @@ import {
   User,
 } from "@/types/krikbuzz";
 
-type AdminTab = "create" | "scorer";
+type AdminTab = "create" | "scorer" | "leagues";
 type OutcomeKind = "RUNS" | "WIDE" | "NO_BALL" | "WICKET";
 
 interface SquadSlot {
@@ -166,14 +168,27 @@ export function AdminStudioView({
   const [oversPerInnings, setOversPerInnings] = useState(5);
   const [leagueId, setLeagueId] = useState("");
   const [leagues, setLeagues] = useState<League[]>([]);
+  const [leagueName, setLeagueName] = useState("");
+  const [leagueFormat, setLeagueFormat] = useState<"T20" | "ODI" | "WTC">("T20");
+  const [creatingLeague, setCreatingLeague] = useState(false);
+  const [assignMatchByLeague, setAssignMatchByLeague] = useState<Record<string, string>>({});
   const [squadA, setSquadA] = useState<SquadSlot[]>(emptyEleven);
   const [squadB, setSquadB] = useState<SquadSlot[]>(emptyEleven);
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => {
+  const loadLeagues = useCallback(async () => {
     if (FORCE_MOCK_MODE) return;
-    api.getLeagues().then((r) => setLeagues(r.leagues || [])).catch(() => undefined);
+    try {
+      const r = await api.getLeagues();
+      setLeagues(r.leagues || []);
+    } catch {
+      // ignore fetch error; user can retry via tab
+    }
   }, []);
+
+  useEffect(() => {
+    loadLeagues();
+  }, [loadLeagues]);
 
   // Tab 2A: Toss gate (for UPCOMING match)
   const [tossWinner, setTossWinner] = useState<string>("");
@@ -490,6 +505,7 @@ export function AdminStudioView({
       };
       const created = await onCreateMatch(payload, token);
       onSelectMatch(created.id);
+      if (payload.leagueId) await loadLeagues();
       setBanner({
         ok: true,
         text: `Match "${teamA} vs ${teamB}" scheduled with 11 players per team. Complete the toss when match time arrives!`,
@@ -499,6 +515,88 @@ export function AdminStudioView({
       setBanner({ ok: false, text: err instanceof ApiClientError ? err.message : "Failed to create match" });
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleCreateLeague(e: FormEvent) {
+    e.preventDefault();
+    const name = leagueName.trim();
+    if (!name) return;
+    if (!FORCE_MOCK_MODE && !token) {
+      onRequireAuth();
+      return;
+    }
+    setBanner(null);
+    setCreatingLeague(true);
+    try {
+      if (FORCE_MOCK_MODE) {
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || `league-${Date.now()}`;
+        const mock: League = {
+          id: slug,
+          name,
+          format: leagueFormat,
+          status: "ACTIVE",
+          pointsWin: leagueFormat === "WTC" ? 12 : 2,
+          pointsTie: leagueFormat === "WTC" ? 6 : 1,
+          pointsDraw: leagueFormat === "WTC" ? 4 : 0,
+          pointsNr: leagueFormat === "WTC" ? 4 : 1,
+          completedAt: null,
+          createdAt: new Date().toISOString(),
+          matchCount: 0,
+        };
+        setLeagues((prev) => [mock, ...prev]);
+        setLeagueId(mock.id);
+      } else {
+        const res = await api.createLeague({ name, format: leagueFormat }, token!);
+        setLeagues((prev) => [res.league, ...prev]);
+        setLeagueId(res.league.id);
+      }
+      setLeagueName("");
+      setBanner({ ok: true, text: `League "${name}" created. Select it in New Match or add an existing match below.` });
+    } catch (err) {
+      setBanner({ ok: false, text: err instanceof ApiClientError ? err.message : "Failed to create league" });
+    } finally {
+      setCreatingLeague(false);
+    }
+  }
+
+  async function handleToggleLeagueStatus(league: League) {
+    if (!FORCE_MOCK_MODE && !token) {
+      onRequireAuth();
+      return;
+    }
+    const next = league.status === "COMPLETED" ? "ACTIVE" : "COMPLETED";
+    setBanner(null);
+    try {
+      if (FORCE_MOCK_MODE) {
+        setLeagues((prev) =>
+          prev.map((l) =>
+            l.id === league.id
+              ? { ...l, status: next, completedAt: next === "COMPLETED" ? new Date().toISOString() : null }
+              : l
+          )
+        );
+      } else {
+        const res = await api.updateLeagueStatus(league.id, next, token!);
+        setLeagues((prev) => prev.map((l) => (l.id === res.league.id ? res.league : l)));
+      }
+      setBanner({ ok: true, text: `League "${league.name}" marked ${next}.` });
+    } catch (err) {
+      setBanner({ ok: false, text: err instanceof ApiClientError ? err.message : "Failed to update league" });
+    }
+  }
+
+  async function handleAssignMatchToLeague(targetLeague: League) {
+    const matchId = assignMatchByLeague[targetLeague.id];
+    if (!matchId) return;
+    setBanner(null);
+    try {
+      await onUpdateMatch(matchId, { leagueId: targetLeague.id }, token);
+      setAssignMatchByLeague((prev) => ({ ...prev, [targetLeague.id]: "" }));
+      await loadLeagues();
+      setBanner({ ok: true, text: `Match "${matchId}" added to ${targetLeague.name}.` });
+    } catch (err) {
+      setBanner({ ok: false, text: err instanceof ApiClientError ? err.message : "Failed to add match to league" });
     }
   }
 
@@ -699,6 +797,23 @@ export function AdminStudioView({
             <Zap className="h-3.5 w-3.5" />
             2. Toss &amp; Live Scorer
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "leagues"}
+            onClick={() => {
+              setTab("leagues");
+              loadLeagues();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+              tab === "leagues"
+                ? "cta-white border-white"
+                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            <Trophy className="h-3.5 w-3.5" />
+            3. Leagues
+          </button>
         </div>
 
         {activeMatch && (
@@ -841,26 +956,33 @@ export function AdminStudioView({
               </div>
             </div>
 
-            {leagues.length > 0 && (
-              <div>
-                <label htmlFor="admin-league" className="mb-1 block text-xs font-medium text-zinc-300">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="admin-league" className="block text-xs font-medium text-zinc-300">
                   League <span className="text-zinc-500">(optional)</span>
                 </label>
-                <select
-                  id="admin-league"
-                  value={leagueId}
-                  onChange={(e) => setLeagueId(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.12] bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-white/40 focus:outline-none"
+                <button
+                  type="button"
+                  onClick={() => setTab("leagues")}
+                  className="text-[11px] font-medium text-zinc-300 underline-offset-2 hover:text-white hover:underline"
                 >
-                  <option value="">Standalone match (no league)</option>
-                  {leagues.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name} ({l.format})
-                    </option>
-                  ))}
-                </select>
+                  Create / manage leagues
+                </button>
               </div>
-            )}
+              <select
+                id="admin-league"
+                value={leagueId}
+                onChange={(e) => setLeagueId(e.target.value)}
+                className="w-full rounded-xl border border-white/[0.12] bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-white/40 focus:outline-none"
+              >
+                <option value="">Standalone match (no league)</option>
+                {leagues.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name} ({l.format})
+                  </option>
+                ))}
+              </select>
+            </div>
 
             {/* Mandatory 11 Players per Team + Role Type */}
             <div className="grid gap-4 lg:grid-cols-2">
@@ -1005,6 +1127,142 @@ export function AdminStudioView({
           </div>
         </div>
       )}
+
+      {/* TAB 3: League Management (create leagues, add matches, mark completed) */}
+      {tab === "leagues" && (() => {
+        const unassignedMatches = matches.filter((m) => !m.leagueId);
+        return (
+          <div className="grid gap-4 xl:grid-cols-[1fr_1.45fr]">
+            <form onSubmit={handleCreateLeague} className="glass-card space-y-4 rounded-[24px] p-5">
+              <div>
+                <h2 className="text-base font-bold text-white">Create League</h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Create a league to track points tables, then add new or existing matches to it.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="admin-league-name" className="mb-1 block text-xs font-medium text-zinc-300">
+                  League Name *
+                </label>
+                <input
+                  id="admin-league-name"
+                  required
+                  value={leagueName}
+                  onChange={(e) => setLeagueName(e.target.value)}
+                  placeholder="e.g. ICC World Test Championship"
+                  className="w-full rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-white/40 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="admin-league-format" className="mb-1 block text-xs font-medium text-zinc-300">
+                  Points Format
+                </label>
+                <select
+                  id="admin-league-format"
+                  value={leagueFormat}
+                  onChange={(e) => setLeagueFormat(e.target.value as "T20" | "ODI" | "WTC")}
+                  className="w-full rounded-xl border border-white/[0.12] bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-white/40 focus:outline-none"
+                >
+                  <option value="T20">T20 (W2 / T1 / NR1 / D0)</option>
+                  <option value="ODI">ODI (W2 / T1 / NR1 / D0)</option>
+                  <option value="WTC">WTC (W12 / T6 / D4 / NR4)</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={creatingLeague || !leagueName.trim()}
+                className="cta-white inline-flex w-full items-center justify-center gap-1.5 rounded-2xl py-2.5 text-sm font-semibold transition hover:brightness-95 disabled:opacity-45"
+              >
+                <Plus className="h-4 w-4" />
+                {creatingLeague ? "Creating..." : "Create League"}
+              </button>
+            </form>
+
+            <div className="glass-card rounded-[24px] p-5">
+              <h3 className="mb-3 text-sm font-bold text-white">Leagues ({leagues.length})</h3>
+              {leagues.length === 0 ? (
+                <p className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-4 py-6 text-center text-xs text-zinc-500">
+                  No leagues yet. Create one on the left — or continue creating standalone matches in New Match.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {leagues.map((l) => (
+                    <div key={l.id} className="space-y-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-white">{l.name}</p>
+                          <p className="tabular-nums mt-0.5 text-[11px] text-zinc-400">
+                            {l.format} · {l.matchCount} {l.matchCount === 1 ? "match" : "matches"} · Win {l.pointsWin} / Tie {l.pointsTie} / Draw {l.pointsDraw} / NR {l.pointsNr}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            l.status === "COMPLETED"
+                              ? "border-white/15 bg-white/[0.06] text-zinc-300"
+                              : "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                          }`}
+                        >
+                          {l.status}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {l.status === "ACTIVE" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLeagueId(l.id);
+                              setTab("create");
+                            }}
+                            className="cta-white inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold"
+                          >
+                            <Plus className="h-3 w-3" />
+                            New Match in League
+                          </button>
+                        )}
+                        {l.status === "ACTIVE" && unassignedMatches.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              aria-label={`Select match to add to ${l.name}`}
+                              value={assignMatchByLeague[l.id] || ""}
+                              onChange={(e) =>
+                                setAssignMatchByLeague((prev) => ({ ...prev, [l.id]: e.target.value }))
+                              }
+                              className="rounded-full border border-white/12 bg-zinc-900 px-3 py-1 text-[11px] text-white focus:outline-none"
+                            >
+                              <option value="">Add existing match...</option>
+                              {unassignedMatches.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.teamA} vs {m.teamB} ({m.id})
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!assignMatchByLeague[l.id]}
+                              onClick={() => handleAssignMatchToLeague(l)}
+                              className="rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.14] disabled:opacity-40"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLeagueStatus(l)}
+                          className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1]"
+                        >
+                          {l.status === "COMPLETED" ? "Reopen League" : "Mark Completed"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB 2: Toss Gate -> Player Picker Bar -> Tap-only Live Scorer */}
       {tab === "scorer" && activeMatch && (

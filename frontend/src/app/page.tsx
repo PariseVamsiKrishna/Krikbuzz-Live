@@ -484,8 +484,6 @@ function AuthenticatedMatchCentre({
                   />
                 ) : (
                   <LeaguesView
-                    user={user}
-                    token={token}
                     availableMatches={matches}
                     onSelectMatch={openMatch}
                   />
