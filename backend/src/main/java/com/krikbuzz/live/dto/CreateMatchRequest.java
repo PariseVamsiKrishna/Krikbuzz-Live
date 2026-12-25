@@ -18,5 +18,6 @@ public record CreateMatchRequest(
         List<String> teamBSquad,
         Map<String, String> teamARoles,
         Map<String, String> teamBRoles,
-        Instant scheduledAt
+        Instant scheduledAt,
+        String leagueId
 ) {}

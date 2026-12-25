@@ -176,12 +176,17 @@ public class MatchService {
                 sc,
                 List.of(),
                 new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()),
-                computeResult(match, cycle)
+                computeResult(match, cycle),
+                match.getLeagueId(),
+                match.getResultType()
         );
     }
 
     private String computeResult(Match match, int cycle) {
         if (!"COMPLETED".equalsIgnoreCase(match.getStatus())) return null;
+        if ("DRAW".equalsIgnoreCase(match.getResultType())) return "Match drawn";
+        if ("NR".equalsIgnoreCase(match.getResultType())) return "No result";
+        if ("TIE".equalsIgnoreCase(match.getResultType())) return "Match tied";
         String team1 = match.resolveBattingTeam(1);
         String team2 = match.resolveBattingTeam(2);
         int inn1Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1);

@@ -17,10 +17,11 @@ import {
   Wand2,
   Zap,
 } from "lucide-react";
-import { ApiClientError } from "@/lib/api";
+import { api, ApiClientError, FORCE_MOCK_MODE } from "@/lib/api";
 import {
   Ball,
   CreateMatchPayload,
+  League,
   MatchData,
   PlayerRole,
   Scorecard,
@@ -163,9 +164,16 @@ export function AdminStudioView({
   const [venue, setVenue] = useState("");
   const [scheduledAtInput, setScheduledAtInput] = useState(defaultDateTimeLocal);
   const [oversPerInnings, setOversPerInnings] = useState(5);
+  const [leagueId, setLeagueId] = useState("");
+  const [leagues, setLeagues] = useState<League[]>([]);
   const [squadA, setSquadA] = useState<SquadSlot[]>(emptyEleven);
   const [squadB, setSquadB] = useState<SquadSlot[]>(emptyEleven);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (FORCE_MOCK_MODE) return;
+    api.getLeagues().then((r) => setLeagues(r.leagues || [])).catch(() => undefined);
+  }, []);
 
   // Tab 2A: Toss gate (for UPCOMING match)
   const [tossWinner, setTossWinner] = useState<string>("");
@@ -478,6 +486,7 @@ export function AdminStudioView({
         teamBSquad,
         teamARoles,
         teamBRoles,
+        leagueId: leagueId || undefined,
       };
       const created = await onCreateMatch(payload, token);
       onSelectMatch(created.id);
@@ -831,6 +840,27 @@ export function AdminStudioView({
                 />
               </div>
             </div>
+
+            {leagues.length > 0 && (
+              <div>
+                <label htmlFor="admin-league" className="mb-1 block text-xs font-medium text-zinc-300">
+                  League <span className="text-zinc-500">(optional)</span>
+                </label>
+                <select
+                  id="admin-league"
+                  value={leagueId}
+                  onChange={(e) => setLeagueId(e.target.value)}
+                  className="w-full rounded-xl border border-white/[0.12] bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-white/40 focus:outline-none"
+                >
+                  <option value="">Standalone match (no league)</option>
+                  {leagues.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name} ({l.format})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Mandatory 11 Players per Team + Role Type */}
             <div className="grid gap-4 lg:grid-cols-2">

@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS leagues (
+    id VARCHAR(64) PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    format VARCHAR(24) NOT NULL DEFAULT 'T20',
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+    points_win INT NOT NULL DEFAULT 2,
+    points_tie INT NOT NULL DEFAULT 1,
+    points_draw INT NOT NULL DEFAULT 0,
+    points_nr INT NOT NULL DEFAULT 1,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_leagues_status_completed ON leagues(status, completed_at);
+
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS league_id VARCHAR(64) REFERENCES leagues(id) ON DELETE SET NULL;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS result_type VARCHAR(16);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS counted_in_standings BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_matches_league_id ON matches(league_id);
+
+CREATE TABLE IF NOT EXISTS league_standings (
+    league_id VARCHAR(64) NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
+    team_name VARCHAR(80) NOT NULL,
+    matches_played INT NOT NULL DEFAULT 0,
+    won INT NOT NULL DEFAULT 0,
+    lost INT NOT NULL DEFAULT 0,
+    tied INT NOT NULL DEFAULT 0,
+    drawn INT NOT NULL DEFAULT 0,
+    nr INT NOT NULL DEFAULT 0,
+    points INT NOT NULL DEFAULT 0,
+    pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (league_id, team_name)
+);

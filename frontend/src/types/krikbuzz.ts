@@ -103,6 +103,8 @@ export interface MatchData {
   tossInfo?: string | null;
   venue?: string | null;
   result?: string | null;
+  leagueId?: string | null;
+  resultType?: "WIN" | "TIE" | "DRAW" | "NR" | string | null;
   scorecard: Scorecard;
   inningsSummaries: InningsSummary[];
 }
@@ -122,6 +124,7 @@ export interface CreateMatchPayload {
   teamARoles?: Record<string, PlayerRole>;
   teamBRoles?: Record<string, PlayerRole>;
   scheduledAt?: string;
+  leagueId?: string;
 }
 
 export interface UpdateMatchPayload {
@@ -131,6 +134,8 @@ export interface UpdateMatchPayload {
   venue?: string;
   mode?: "MANUAL" | "SIMULATED";
   battingFirst?: string;
+  leagueId?: string;
+  resultType?: "WIN" | "TIE" | "DRAW" | "NR";
 }
 
 export interface SimulateBallPayload {
@@ -280,4 +285,47 @@ export interface MatchFullStats {
     catchOuts: MatchHighlight[];
     boundaries: MatchHighlight[];
   };
+}
+
+export interface League {
+  id: string;
+  name: string;
+  format: "T20" | "ODI" | "WTC" | "CUSTOM" | string;
+  status: "ACTIVE" | "COMPLETED" | string;
+  pointsWin: number;
+  pointsTie: number;
+  pointsDraw: number;
+  pointsNr: number;
+  completedAt: string | null;
+  createdAt: string;
+  matchCount: number;
+}
+
+export interface LeagueStanding {
+  rank: number;
+  team: string;
+  matches: number;
+  won: number;
+  lost: number;
+  tied: number;
+  drawn: number;
+  nr: number;
+  points: number;
+  pct: number;
+}
+
+export interface LeagueDetail {
+  league: League;
+  standings: LeagueStanding[];
+  matches: MatchData[];
+}
+
+export interface CreateLeaguePayload {
+  id?: string;
+  name: string;
+  format: "T20" | "ODI" | "WTC" | "CUSTOM";
+  pointsWin?: number;
+  pointsTie?: number;
+  pointsDraw?: number;
+  pointsNr?: number;
 }

@@ -1,8 +1,11 @@
 import {
   AuthResponse,
   Ball,
+  CreateLeaguePayload,
   CreateMatchPayload,
   CategoryMatchesPage,
+  League,
+  LeagueDetail,
   LeaderboardEntry,
   MatchCategory,
   MatchContextPayload,
@@ -100,6 +103,25 @@ export const api = {
 
   getMatchScorecard: (matchId: string) =>
     request<MatchFullStats>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`),
+
+  getLeagues: () => request<{ leagues: League[] }>("/api/leagues"),
+
+  getLeagueDetail: (leagueId: string) =>
+    request<LeagueDetail>(`/api/leagues/${encodeURIComponent(leagueId)}`),
+
+  createLeague: (payload: CreateLeaguePayload, token: string) =>
+    request<{ league: League }>(
+      "/api/admin/leagues",
+      { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateLeagueStatus: (leagueId: string, status: "ACTIVE" | "COMPLETED", token: string) =>
+    request<{ league: League }>(
+      `/api/admin/leagues/${encodeURIComponent(leagueId)}`,
+      { method: "PATCH", body: JSON.stringify({ status }) },
+      token
+    ),
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(

@@ -28,6 +28,7 @@ public class AdminMatchService {
     private final BallRepository ballRepository;
     private final MatchService matchService;
     private final MatchStatusSyncService statusSyncService;
+    private final LeagueService leagueService;
     private final BallCommentaryService commentaryService;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -37,6 +38,7 @@ public class AdminMatchService {
             BallRepository ballRepository,
             MatchService matchService,
             MatchStatusSyncService statusSyncService,
+            LeagueService leagueService,
             BallCommentaryService commentaryService,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper
@@ -45,6 +47,7 @@ public class AdminMatchService {
         this.ballRepository = ballRepository;
         this.matchService = matchService;
         this.statusSyncService = statusSyncService;
+        this.leagueService = leagueService;
         this.commentaryService = commentaryService;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -114,6 +117,11 @@ public class AdminMatchService {
         match.setScheduledAt(req.scheduledAt());
         match.setTossInfo(trimOrNull(req.tossInfo(), 160));
         match.setVenue(trimOrNull(req.venue(), 120));
+        if (!isBlank(req.leagueId())) {
+            String leagueId = req.leagueId().trim();
+            leagueService.validateLeagueExists(leagueId);
+            match.setLeagueId(leagueId);
+        }
         match.setCreatedBy(principal != null ? principal.userId() : null);
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
@@ -160,9 +168,26 @@ public class AdminMatchService {
                 match.setBattingTeam(bf);
                 match.setBowlingTeam(bf.equals(match.getTeamA()) ? match.getTeamB() : match.getTeamA());
             }
+            if (req.leagueId() != null) {
+                String lid = req.leagueId().trim();
+                if (lid.isEmpty()) {
+                    match.setLeagueId(null);
+                } else {
+                    leagueService.validateLeagueExists(lid);
+                    match.setLeagueId(lid);
+                }
+            }
+            if (!isBlank(req.resultType())) {
+                String rt = req.resultType().trim().toUpperCase(Locale.ROOT);
+                if (!Set.of("WIN", "TIE", "DRAW", "NR").contains(rt)) {
+                    throw AppException.badRequest("resultType must be WIN, TIE, DRAW, or NR");
+                }
+                match.setResultType(rt);
+            }
         }
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
+        leagueService.recordMatchResultIfEligible(match);
         statusSyncService.sync(match);
 
         eventPublisher.publishEvent(new MatchStatusUpdatedEvent(

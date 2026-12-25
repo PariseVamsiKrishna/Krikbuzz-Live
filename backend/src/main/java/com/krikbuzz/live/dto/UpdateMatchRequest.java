@@ -6,5 +6,7 @@ public record UpdateMatchRequest(
         String tossInfo,
         String venue,
         String mode,
-        String battingFirst
+        String battingFirst,
+        String leagueId,
+        String resultType
 ) {}

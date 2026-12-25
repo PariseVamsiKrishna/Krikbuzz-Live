@@ -27,5 +27,7 @@ public record MatchDto(
         ScorecardDto scorecard,
         List<Object> inningsSummaries,
         BallScorecardSnapshot score,
-        String result
+        String result,
+        String leagueId,
+        String resultType
 ) {}

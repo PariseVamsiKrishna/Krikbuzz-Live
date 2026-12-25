@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, Radio, Search, User as UserIcon, WifiOff, X } from "lucide-react";
+import { Bell, BellOff, LayoutGrid, Radio, Search, Trophy, User as UserIcon, WifiOff, X } from "lucide-react";
 import { AdminStudioView } from "@/components/AdminStudioView";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
+import { LeaguesView } from "@/components/LeaguesView";
 import { LiveFeedView } from "@/components/LiveFeedView";
 import { MatchesBoardView } from "@/components/MatchesBoardView";
 import { MatchHighlightsPanel, MatchScorecardPanel } from "@/components/MatchScorecardPanel";
@@ -151,6 +152,7 @@ function AuthenticatedMatchCentre({
   // Start on Matches Board (no match selected) immediately after login
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<NavView>("home");
+  const [boardTab, setBoardTab] = useState<"dashboard" | "leagues">("dashboard");
   const [boardCategory, setBoardCategory] = useState<MatchCategory>("live");
   const [boardPage, setBoardPage] = useState(0);
   const [boardData, setBoardData] = useState<CategoryMatchesPage | null>(null);
@@ -207,6 +209,7 @@ function AuthenticatedMatchCentre({
   );
 
   const {
+    matches,
     adminMatches,
     match,
     scorecard,
@@ -400,9 +403,13 @@ function AuthenticatedMatchCentre({
                 </svg>
               </div>
               <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">Krikbuzz Live</h1>
+                <h1 className="text-2xl font-bold tracking-tight text-white">
+                  {boardTab === "leagues" ? "Leagues" : "Dashboard"}
+                </h1>
                 <p className="text-xs text-zinc-400">
-                  Pick a live, upcoming, or completed match to open its dashboard
+                  {boardTab === "leagues"
+                    ? "Browse leagues, standings, and click any country name to view its flag"
+                    : "Live, upcoming, and completed matches"}
                 </p>
               </div>
             </div>
@@ -452,16 +459,57 @@ function AuthenticatedMatchCentre({
             </div>
           </header>
 
-          <MatchesBoardView
-            category={boardCategory}
-            onChangeCategory={handleChangeBoardCategory}
-            data={boardData}
-            loading={boardLoading}
-            error={boardError}
-            onRetry={handleRetryBoard}
-            onPageChange={setBoardPage}
-            onSelectMatch={openMatch}
-          />
+          {/* Top-level Dashboard / Leagues switcher */}
+          <div
+            role="tablist"
+            aria-label="Home sections"
+            className="mb-5 inline-flex gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={boardTab === "dashboard"}
+              onClick={() => setBoardTab("dashboard")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                boardTab === "dashboard" ? "cta-white" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Dashboard
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={boardTab === "leagues"}
+              onClick={() => setBoardTab("leagues")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                boardTab === "leagues" ? "cta-white" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              Leagues
+            </button>
+          </div>
+
+          {boardTab === "dashboard" ? (
+            <MatchesBoardView
+              category={boardCategory}
+              onChangeCategory={handleChangeBoardCategory}
+              data={boardData}
+              loading={boardLoading}
+              error={boardError}
+              onRetry={handleRetryBoard}
+              onPageChange={setBoardPage}
+              onSelectMatch={openMatch}
+            />
+          ) : (
+            <LeaguesView
+              user={user}
+              token={token}
+              availableMatches={matches}
+              onSelectMatch={openMatch}
+            />
+          )}
         </main>
 
         <AuthModal

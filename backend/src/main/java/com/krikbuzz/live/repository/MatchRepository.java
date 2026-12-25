@@ -18,4 +18,8 @@ public interface MatchRepository extends JpaRepository<Match, String> {
 
     @Query("SELECT m FROM Match m WHERE UPPER(m.status) IN :statuses ORDER BY m.scheduledAt ASC NULLS LAST, m.updatedAt DESC")
     List<Match> findByStatuses(@Param("statuses") List<String> statuses);
+
+    List<Match> findByLeagueIdOrderByScheduledAtAscUpdatedAtDesc(String leagueId);
+
+    long countByLeagueId(String leagueId);
 }

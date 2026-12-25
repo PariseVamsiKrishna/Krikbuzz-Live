@@ -75,6 +75,15 @@ public class Match {
     @Column(name = "created_by")
     private UUID createdBy;
 
+    @Column(name = "league_id", length = 64)
+    private String leagueId;
+
+    @Column(name = "result_type", length = 16)
+    private String resultType;
+
+    @Column(name = "counted_in_standings", nullable = false)
+    private boolean countedInStandings = false;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -134,6 +143,12 @@ public class Match {
     public void setVenue(String venue) { this.venue = venue; }
     public UUID getCreatedBy() { return createdBy; }
     public void setCreatedBy(UUID createdBy) { this.createdBy = createdBy; }
+    public String getLeagueId() { return leagueId; }
+    public void setLeagueId(String leagueId) { this.leagueId = leagueId; }
+    public String getResultType() { return resultType; }
+    public void setResultType(String resultType) { this.resultType = resultType; }
+    public boolean isCountedInStandings() { return countedInStandings; }
+    public void setCountedInStandings(boolean countedInStandings) { this.countedInStandings = countedInStandings; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 

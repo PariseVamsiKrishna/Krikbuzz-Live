@@ -32,6 +32,7 @@ public class BallIngestionService {
     private final ScorecardCalculator scorecardCalculator;
     private final MatchStatusSyncService statusSyncService;
     private final MatchHighlightService highlightService;
+    private final LeagueService leagueService;
     private final CricketStateMachine stateMachine;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -45,6 +46,7 @@ public class BallIngestionService {
             ScorecardCalculator scorecardCalculator,
             MatchStatusSyncService statusSyncService,
             MatchHighlightService highlightService,
+            LeagueService leagueService,
             CricketStateMachine stateMachine,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper,
@@ -55,6 +57,7 @@ public class BallIngestionService {
         this.scorecardCalculator = scorecardCalculator;
         this.statusSyncService = statusSyncService;
         this.highlightService = highlightService;
+        this.leagueService = leagueService;
         this.stateMachine = stateMachine;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -161,6 +164,9 @@ public class BallIngestionService {
         }
         match.setUpdatedAt(Instant.now());
         matchRepository.save(match);
+        if ("COMPLETED".equalsIgnoreCase(match.getStatus())) {
+            leagueService.recordMatchResultIfEligible(match);
+        }
         statusSyncService.sync(match);
 
         BallDto ballDto = scorecardCalculator.toBallDto(

@@ -10,6 +10,7 @@ import {
   MapPin,
   Radio,
 } from "lucide-react";
+import { CountryFlag } from "@/components/CountryFlag";
 import { CategoryMatchesPage, MatchCategory } from "@/types/krikbuzz";
 
 interface MatchesBoardViewProps {
@@ -187,8 +188,16 @@ export function MatchesBoardView({
                   </span>
                 </div>
 
-                <h3 className="text-lg font-bold tracking-tight text-white">
-                  {m.teamA} <span className="font-normal text-zinc-500">vs</span> {m.teamB}
+                <h3 className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-tight text-white">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CountryFlag team={m.teamA} className="h-4 w-6" />
+                    {m.teamA}
+                  </span>
+                  <span className="font-normal text-zinc-500">vs</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CountryFlag team={m.teamB} className="h-4 w-6" />
+                    {m.teamB}
+                  </span>
                 </h3>
 
                 {showScore ? (
