@@ -225,7 +225,7 @@ export interface MatchContextPayload {
 
 export type NavView = "home" | "live" | "scorecard" | "stats" | "highlights" | "team" | "ask" | "admin";
 
-export type FeedFilter = "all" | "highlights" | "summary";
+export type FeedFilter = "all" | "highlights";
 
 export interface OverStat {
   over: number;

@@ -24,8 +24,6 @@ export const WS_BASE =
   process.env.NEXT_PUBLIC_WS_URL?.replace(/\/$/, "") ||
   (API_BASE ? API_BASE.replace(/^http/, "ws") : "");
 
-export const DEFAULT_MATCH_ID = process.env.NEXT_PUBLIC_MATCH_ID || "demo";
-
 export const FORCE_MOCK_MODE =
   process.env.NEXT_PUBLIC_USE_MOCK === "true" || !API_BASE;
 

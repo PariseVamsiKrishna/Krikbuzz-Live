@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, LayoutGrid, Radio, Search, Trophy, User as UserIcon, WifiOff, X } from "lucide-react";
+import { Bell, BellOff, CalendarClock, CheckCircle2, Radio, Search, Trophy, User as UserIcon, WifiOff, X } from "lucide-react";
 import { AdminStudioView } from "@/components/AdminStudioView";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
+import { HomeSidebar, HomeTab } from "@/components/HomeSidebar";
 import { LeaguesView } from "@/components/LeaguesView";
 import { LiveFeedView } from "@/components/LiveFeedView";
 import { MatchesBoardView } from "@/components/MatchesBoardView";
@@ -120,7 +121,6 @@ export default function KrikbuzzMatchCentre() {
     <AuthenticatedMatchCentre
       user={user}
       token={token}
-      onAuthSuccess={handleAuthSuccess}
       onLogout={handleLogout}
     />
   );
@@ -129,7 +129,6 @@ export default function KrikbuzzMatchCentre() {
 interface AuthenticatedMatchCentreProps {
   user: User;
   token: string;
-  onAuthSuccess: (auth: AuthResponse, rememberMe?: boolean) => void;
   onLogout: () => void;
 }
 
@@ -146,7 +145,6 @@ function ballChipStyle(ball: Ball) {
 function AuthenticatedMatchCentre({
   user,
   token,
-  onAuthSuccess,
   onLogout,
 }: AuthenticatedMatchCentreProps) {
   // Start on Matches Board (no match selected) immediately after login
@@ -375,148 +373,161 @@ function AuthenticatedMatchCentre({
   const meta = VIEW_META[activeView];
   const lastSix = balls.slice(0, 6).reverse();
 
-  // Initial post-login Matches Board (no match dashboard shown yet)
+  // Initial post-login Dashboard (same floating sidebar + main glass panel shell as each match)
   if (isBoard) {
+    const activeHomeTab: HomeTab = boardTab === "leagues" ? "leagues" : boardCategory;
+    const homeMeta: Record<HomeTab, { title: string; desc: string }> = {
+      live: { title: "Live Matches", desc: "Real-time matches currently in play" },
+      upcoming: { title: "Upcoming Matches", desc: "Scheduled fixtures ready for toss" },
+      completed: { title: "Completed Matches", desc: "Finished matches with full scorecards & highlights" },
+      leagues: { title: "Leagues", desc: "Standings, points tables, and click any country name for its flag" },
+    };
+    const hm = homeMeta[activeHomeTab];
+
+    const handleSelectHomeTab = (tab: HomeTab) => {
+      if (tab === "leagues") {
+        setBoardTab("leagues");
+      } else {
+        setBoardTab("dashboard");
+        handleChangeBoardCategory(tab);
+      }
+    };
+
+    const mobileTabs: Array<{ id: HomeTab; label: string; icon: typeof Radio }> = [
+      { id: "live", label: "Live", icon: Radio },
+      { id: "upcoming", label: "Upcoming", icon: CalendarClock },
+      { id: "completed", label: "Done", icon: CheckCircle2 },
+      { id: "leagues", label: "Leagues", icon: Trophy },
+    ];
+
     return (
-      <div className="min-h-screen p-3 md:p-4">
-        <main className="glass-shell mx-auto min-h-[calc(100vh-32px)] max-w-[1440px] rounded-[28px] p-4 sm:p-6">
-          <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center">
-                <svg viewBox="0 0 40 40" className="h-9 w-9 drop-shadow-[0_0_14px_rgba(56,189,248,0.55)]">
-                  <defs>
-                    <linearGradient id="kb-board-grad" x1="4" y1="6" x2="36" y2="34" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="#38bdf8" />
-                      <stop offset="0.55" stopColor="#3b82f6" />
-                      <stop offset="1" stopColor="#6366f1" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M5 26c4-11 9-16 14-10 4 4 4 10 10 10 5 0 7-6 7-11"
-                    fill="none"
-                    stroke="url(#kb-board-grad)"
-                    strokeWidth="4.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <circle cx="31" cy="11" r="2.6" fill="#ffffff" />
-                </svg>
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
-                  {boardTab === "leagues" ? "Leagues" : "Dashboard"}
+      <div className="min-h-screen p-3 pb-24 md:p-4 md:pb-4">
+        <div className="mx-auto flex max-w-[1440px] gap-4">
+          <HomeSidebar
+            activeTab={activeHomeTab}
+            onSelectTab={handleSelectHomeTab}
+            counts={boardData?.counts}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            user={user}
+            onOpenAuth={() => setAuthOpen(true)}
+            onOpenAdmin={() => setActiveView("admin")}
+          />
+
+          <main className="glass-shell min-h-[calc(100vh-32px)] min-w-0 flex-1 rounded-[28px] p-4 sm:p-6">
+            <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[26px]">
+                  {hm.title}
                 </h1>
-                <p className="text-xs text-zinc-400">
-                  {boardTab === "leagues"
-                    ? "Browse leagues, standings, and click any country name to view its flag"
-                    : "Live, upcoming, and completed matches"}
-                </p>
+                <p className="mt-0.5 truncate text-xs text-zinc-400">{hm.desc}</p>
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                role="status"
-                aria-live="polite"
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium ${
-                  boardError || connectionState === "offline"
-                    ? "border-rose-500/35 bg-rose-500/15 text-rose-300"
-                    : "border-white/15 bg-white/[0.05] text-zinc-100"
-                }`}
-              >
-                {boardError || connectionState === "offline" ? (
-                  <>
-                    <WifiOff className="h-3.5 w-3.5" />
-                    Offline
-                  </>
-                ) : (
-                  <>
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-                    {connectionState === "mock" ? "Demo Data" : "Connected"}
-                  </>
-                )}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-xl ${
+                    boardError || connectionState === "offline"
+                      ? "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                      : "border-white/15 bg-white/[0.05] text-zinc-100"
+                  }`}
+                >
+                  {boardError || connectionState === "offline" ? (
+                    <>
+                      <WifiOff className="h-3.5 w-3.5" />
+                      Offline
+                    </>
+                  ) : (
+                    <>
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                      {connectionState === "mock" ? "Demo Data" : "Connected"}
+                    </>
+                  )}
+                </span>
 
-              {user.role === "admin" && (
                 <button
                   type="button"
-                  onClick={() => setActiveView("admin")}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
+                  onClick={() => setAuthOpen(true)}
+                  aria-label="Account"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 transition hover:bg-white/[0.08] hover:text-white md:hidden"
                 >
-                  <Radio className="h-3.5 w-3.5" />
-                  Admin Studio
+                  <UserIcon className="h-4 w-4" />
                 </button>
-              )}
+              </div>
+            </header>
 
-              <button
-                type="button"
-                onClick={() => setAuthOpen(true)}
-                className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeHomeTab}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               >
-                <UserIcon className="h-3.5 w-3.5" />
-                {user.name}
+                {boardTab === "dashboard" ? (
+                  <MatchesBoardView
+                    hideTabs
+                    category={boardCategory}
+                    onChangeCategory={handleChangeBoardCategory}
+                    data={boardData}
+                    loading={boardLoading}
+                    error={boardError}
+                    onRetry={handleRetryBoard}
+                    onPageChange={setBoardPage}
+                    onSelectMatch={openMatch}
+                  />
+                ) : (
+                  <LeaguesView
+                    user={user}
+                    token={token}
+                    availableMatches={matches}
+                    onSelectMatch={openMatch}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
+
+        {/* Mobile bottom bar matching per-match Dashboard layout */}
+        <nav
+          aria-label="Dashboard mobile navigation"
+          className="fixed bottom-3 left-3 right-3 z-40 flex items-center justify-around rounded-2xl border border-white/15 bg-zinc-950/80 px-1.5 py-1.5 backdrop-blur-2xl shadow-[0_16px_40px_rgba(0,0,0,0.75)] md:hidden"
+        >
+          {mobileTabs.map((t) => {
+            const Icon = t.icon;
+            const active = activeHomeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => handleSelectHomeTab(t.id)}
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-semibold transition ${
+                  active ? "bg-white text-zinc-950 shadow-[0_4px_16px_rgba(255,255,255,0.22)]" : "text-zinc-400"
+                }`}
+              >
+                <Icon className="h-4 w-4" strokeWidth={active ? 2.3 : 1.8} />
+                <span>{t.label}</span>
               </button>
-            </div>
-          </header>
-
-          {/* Top-level Dashboard / Leagues switcher */}
-          <div
-            role="tablist"
-            aria-label="Home sections"
-            className="mb-5 inline-flex gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1"
-          >
+            );
+          })}
+          {user.role === "admin" && (
             <button
               type="button"
-              role="tab"
-              aria-selected={boardTab === "dashboard"}
-              onClick={() => setBoardTab("dashboard")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                boardTab === "dashboard" ? "cta-white" : "text-zinc-400 hover:text-white"
-              }`}
+              onClick={() => setActiveView("admin")}
+              className="flex flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-semibold text-zinc-400 transition"
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Dashboard
+              <Radio className="h-4 w-4" strokeWidth={1.8} />
+              <span>Admin</span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={boardTab === "leagues"}
-              onClick={() => setBoardTab("leagues")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                boardTab === "leagues" ? "cta-white" : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              <Trophy className="h-3.5 w-3.5" />
-              Leagues
-            </button>
-          </div>
-
-          {boardTab === "dashboard" ? (
-            <MatchesBoardView
-              category={boardCategory}
-              onChangeCategory={handleChangeBoardCategory}
-              data={boardData}
-              loading={boardLoading}
-              error={boardError}
-              onRetry={handleRetryBoard}
-              onPageChange={setBoardPage}
-              onSelectMatch={openMatch}
-            />
-          ) : (
-            <LeaguesView
-              user={user}
-              token={token}
-              availableMatches={matches}
-              onSelectMatch={openMatch}
-            />
           )}
-        </main>
+        </nav>
 
         <AuthModal
           open={authOpen}
           user={user}
           onClose={() => setAuthOpen(false)}
-          onSuccess={(auth) => onAuthSuccess(auth, true)}
           onLogout={onLogout}
         />
       </div>
@@ -973,7 +984,6 @@ function AuthenticatedMatchCentre({
         open={authOpen}
         user={user}
         onClose={() => setAuthOpen(false)}
-        onSuccess={(auth) => onAuthSuccess(auth, true)}
         onLogout={onLogout}
       />
     </div>

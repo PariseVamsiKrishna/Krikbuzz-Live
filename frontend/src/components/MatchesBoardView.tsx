@@ -22,6 +22,7 @@ interface MatchesBoardViewProps {
   onRetry: () => void;
   onPageChange: (page: number) => void;
   onSelectMatch: (matchId: string) => void;
+  hideTabs?: boolean;
 }
 
 const TABS: Array<{
@@ -73,6 +74,7 @@ export function MatchesBoardView({
   onRetry,
   onPageChange,
   onSelectMatch,
+  hideTabs = false,
 }: MatchesBoardViewProps) {
   const activeTab = TABS.find((t) => t.key === category) ?? TABS[0];
   const matches = data?.category === category ? data.matches : [];
@@ -87,11 +89,11 @@ export function MatchesBoardView({
 
   return (
     <div className="space-y-6">
-      {/* Category Tabs */}
+      {/* Category Tabs (hidden on desktop when rendered in HomeSidebar) */}
       <div
         role="tablist"
         aria-label="Match categories"
-        className="flex flex-wrap items-center gap-2.5 sm:gap-3"
+        className={`${hideTabs ? "md:hidden " : ""}flex flex-wrap items-center gap-2.5 sm:gap-3`}
       >
         {TABS.map((tab) => {
           const selected = tab.key === category;

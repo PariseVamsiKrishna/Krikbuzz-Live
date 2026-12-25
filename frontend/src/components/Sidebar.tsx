@@ -66,7 +66,6 @@ export function Sidebar({
     label: string;
     icon: typeof Home;
     badge?: string;
-    badgeKind?: "coral" | "glass";
     hasSubmenu?: boolean;
   }> = [
     { id: "home", label: "Home", icon: Home },
@@ -75,7 +74,6 @@ export function Sidebar({
       label: "Live",
       icon: Activity,
       badge: isLive ? `O${openOver}` : undefined,
-      badgeKind: "glass",
       hasSubmenu: true,
     },
     { id: "scorecard", label: "Scorecard", icon: ClipboardList },
@@ -104,7 +102,6 @@ export function Sidebar({
       label: string;
       icon: typeof Home;
       badge?: string;
-      badgeKind?: "coral" | "glass";
       hasSubmenu?: boolean;
     },
     isActive: boolean
@@ -147,15 +144,7 @@ export function Sidebar({
           }`}
         >
           <span className="flex items-center gap-3 min-w-0">
-            <span className="relative shrink-0">
-              <Icon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2.2 : 1.8} />
-              {/* Collapsed corner coral badge */}
-              {collapsed && item.badge && item.badgeKind === "coral" && (
-                <span className="tabular-nums absolute -right-2.5 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white shadow-[0_0_10px_rgba(244,63,94,0.6)]">
-                  {item.badge}
-                </span>
-              )}
-            </span>
+            <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />
 
             {!collapsed && (
               <span className="truncate text-[13.5px] tracking-[-0.01em]">{item.label}</span>
@@ -164,12 +153,7 @@ export function Sidebar({
 
           {!collapsed && (
             <span className="flex items-center gap-1.5 shrink-0">
-              {item.badge && item.badgeKind === "coral" && (
-                <span className="tabular-nums inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white shadow-[0_2px_10px_rgba(244,63,94,0.5)]">
-                  {item.badge}
-                </span>
-              )}
-              {item.badge && item.badgeKind === "glass" && (
+              {item.badge && (
                 <span
                   className={`tabular-nums rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                     isActive
@@ -203,14 +187,8 @@ export function Sidebar({
             >
               <span>{item.label}</span>
               {item.badge && (
-                <span
-                  className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    item.badgeKind === "coral"
-                      ? "bg-rose-500 text-white"
-                      : "bg-zinc-900/10 text-zinc-800"
-                  }`}
-                >
-                  {item.badgeKind === "coral" ? `${item.badge} live` : item.badge}
+                <span className="tabular-nums rounded-full bg-zinc-900/10 px-1.5 py-0.5 text-[10px] font-bold text-zinc-800">
+                  {item.badge}
                 </span>
               )}
             </motion.div>
