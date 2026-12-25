@@ -9,9 +9,11 @@ import com.krikbuzz.live.dto.MatchHighlightDto;
 import com.krikbuzz.live.dto.OverSummaryDto;
 import com.krikbuzz.live.dto.ScorecardDto;
 import com.krikbuzz.live.entity.Ball;
+import com.krikbuzz.live.entity.InningsSummary;
 import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.exception.AppException;
 import com.krikbuzz.live.repository.BallRepository;
+import com.krikbuzz.live.repository.InningsSummaryRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +26,7 @@ import java.util.*;
 public class MatchService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
+    private final InningsSummaryRepository inningsSummaryRepository;
     private final ScorecardCalculator scorecardCalculator;
     private final MatchHighlightService highlightService;
     private final ObjectMapper objectMapper;
@@ -31,12 +34,14 @@ public class MatchService {
     public MatchService(
             MatchRepository matchRepository,
             BallRepository ballRepository,
+            InningsSummaryRepository inningsSummaryRepository,
             ScorecardCalculator scorecardCalculator,
             MatchHighlightService highlightService,
             ObjectMapper objectMapper
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
+        this.inningsSummaryRepository = inningsSummaryRepository;
         this.scorecardCalculator = scorecardCalculator;
         this.highlightService = highlightService;
         this.objectMapper = objectMapper;
@@ -181,7 +186,7 @@ public class MatchService {
                 match.getTossInfo(),
                 match.getVenue(),
                 sc,
-                List.of(),
+                loadInningsSummaries(match.getId(), cycle),
                 new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()),
                 computeResult(match, cycle),
                 match.getLeagueId(),
@@ -216,6 +221,27 @@ public class MatchService {
             return team2 + " won by " + wicketsLeft + (wicketsLeft == 1 ? " wicket" : " wickets");
         }
         return "Match tied";
+    }
+
+    private List<Object> loadInningsSummaries(String matchId, int cycle) {
+        List<InningsSummary> rows = inningsSummaryRepository
+                .findByMatchIdAndMatchCycleOrderByInningsAsc(matchId, cycle);
+        if (rows.isEmpty()) return List.of();
+        List<Object> out = new ArrayList<>(rows.size());
+        for (InningsSummary row : rows) {
+            try {
+                List<String> highlights = objectMapper.readValue(
+                        row.getHighlightsJson(), new TypeReference<List<String>>() {});
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("innings", row.getInnings());
+                item.put("highlights", highlights);
+                item.put("createdAt", row.getCreatedAt());
+                out.add(item);
+            } catch (Exception ignored) {
+                // Skip malformed summary row
+            }
+        }
+        return out;
     }
 
     private List<String> parseSquad(String json) {

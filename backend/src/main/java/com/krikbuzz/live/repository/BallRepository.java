@@ -14,6 +14,8 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
 
     List<Ball> findTop500ByMatchIdOrderBySeqDesc(String matchId);
 
+    List<Ball> findTop10ByMatchIdAndMatchCycleOrderBySeqDesc(String matchId, int matchCycle);
+
     long countByMatchId(String matchId);
 
     Optional<Ball> findByMatchIdAndSeq(String matchId, int seq);

@@ -6,6 +6,7 @@ import com.krikbuzz.live.dto.ScorecardDto;
 import com.krikbuzz.live.event.BallRecordedEvent;
 import com.krikbuzz.live.event.ChatMessageSentEvent;
 import com.krikbuzz.live.event.CommentaryUpdatedEvent;
+import com.krikbuzz.live.event.InningsSummaryReadyEvent;
 import com.krikbuzz.live.event.LeaderboardUpdatedEvent;
 import com.krikbuzz.live.event.MatchStatusUpdatedEvent;
 import org.slf4j.Logger;
@@ -142,6 +143,20 @@ public class BallEventBroadcastListener {
             realtimeEventBus.publish(event.matchId(), "chat", null, objectMapper.writeValueAsString(msg));
         } catch (Exception e) {
             log.error("Failed broadcasting chat for match {}: {}", event.matchId(), e.getMessage());
+        }
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onInningsSummaryReady(InningsSummaryReadyEvent event) {
+        try {
+            Map<String, Object> msg = new LinkedHashMap<>();
+            msg.put("type", "innings_summary");
+            msg.put("matchId", event.matchId());
+            msg.put("innings", event.innings());
+            msg.put("highlights", event.highlights());
+            realtimeEventBus.publish(event.matchId(), "innings_summary", null, objectMapper.writeValueAsString(msg));
+        } catch (Exception e) {
+            log.error("Failed broadcasting innings_summary for match {}: {}", event.matchId(), e.getMessage());
         }
     }
 }
