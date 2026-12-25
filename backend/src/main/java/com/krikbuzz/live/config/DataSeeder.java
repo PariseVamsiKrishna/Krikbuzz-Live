@@ -97,15 +97,19 @@ public class DataSeeder implements ApplicationRunner {
 
         String normalizedEmail = adminEmail.trim().toLowerCase(Locale.ROOT);
         if (!userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-            userRepository.save(new User(
-                    UUID.randomUUID(),
-                    normalizedEmail,
-                    passwordEncoder.encode(adminPassword),
-                    adminName,
-                    "admin",
-                    Instant.now()
-            ));
-            log.info("Seeded default admin user '{}'", normalizedEmail);
+            if (adminPassword == null || adminPassword.isBlank()) {
+                log.warn("ADMIN_PASSWORD is not set; skipping default admin seeding for '{}'", normalizedEmail);
+            } else {
+                userRepository.save(new User(
+                        UUID.randomUUID(),
+                        normalizedEmail,
+                        passwordEncoder.encode(adminPassword),
+                        adminName,
+                        "admin",
+                        Instant.now()
+                ));
+                log.info("Seeded default admin user '{}'", normalizedEmail);
+            }
         }
     }
 

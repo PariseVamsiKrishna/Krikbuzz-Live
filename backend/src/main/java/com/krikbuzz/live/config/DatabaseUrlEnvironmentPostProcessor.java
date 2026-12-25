@@ -122,7 +122,8 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
 
     private static String safeDecode(String s) {
         try {
-            return URLDecoder.decode(s, StandardCharsets.UTF_8);
+            // Preserve literal '+' in unencoded passwords (URLDecoder otherwise turns '+' into space)
+            return URLDecoder.decode(s.replace("+", "%2B"), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             return s;
         }

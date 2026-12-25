@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.BallScorecardSnapshot;
 import com.krikbuzz.live.dto.ScorecardDto;
+import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.service.MatchService;
 import org.slf4j.Logger;
@@ -85,15 +86,14 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
         boolean failed = false;
         try {
             // 3. Serve missed balls from RAM cache first; fall back to PostgreSQL on cold miss/eviction
-            List<TextMessage> cached = replayCache.getSince(matchId, since);
+            List<BallReplayCache.CachedBall> cached = replayCache.getEntriesSince(matchId, since);
             if (cached != null) {
-                for (TextMessage msg : cached) {
-                    if (!buffered.sendDirect(msg)) {
+                for (BallReplayCache.CachedBall entry : cached) {
+                    if (!buffered.sendDirect(entry.message())) {
                         failed = true;
                         break;
                     }
-                    int seq = objectMapper.readTree(msg.getPayload()).path("seq").asInt(lastSentSeq);
-                    lastSentSeq = Math.max(lastSentSeq, seq);
+                    lastSentSeq = Math.max(lastSentSeq, entry.seq());
                 }
             } else {
                 List<BallDto> missed = matchService.getBallsSince(matchId, since);
@@ -101,8 +101,14 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
                     missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
                 }
 
+                Match match = matchRepository.findById(matchId).orElse(null);
+                ScorecardDto latestScorecard = match != null ? matchService.toMatchDto(match).scorecard() : null;
                 for (BallDto ball : missed) {
-                    ScorecardDto sc = minimalScorecard(ball);
+                    ScorecardDto sc = (latestScorecard != null
+                            && match.getLastSeq() == ball.seq()
+                            && match.getCurrentInnings() == ball.innings())
+                            ? latestScorecard
+                            : minimalScorecard(ball, match);
                     Map<String, Object> payload = broadcastListener.buildBallPayload(ball, sc);
                     if (!buffered.sendDirect(new TextMessage(objectMapper.writeValueAsString(payload)))) {
                         failed = true;
@@ -124,12 +130,15 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    private ScorecardDto minimalScorecard(BallDto ball) {
+    private ScorecardDto minimalScorecard(BallDto ball, Match match) {
         BallScorecardSnapshot s = ball.score();
         int legalBalls = parseLegalBalls(s.overs());
+        int currentOver = Math.max(1, (legalBalls / 6) + 1);
+        String battingTeam = match != null ? match.resolveBattingTeam(ball.innings()) : null;
+        String bowlingTeam = match != null ? match.resolveBowlingTeam(ball.innings()) : null;
         return new ScorecardDto(
-                ball.innings(), null, null, s.runs(), s.wickets(),
-                legalBalls, s.overs(), s.runRate(), ball.over(), null, null, null
+                ball.innings(), battingTeam, bowlingTeam, s.runs(), s.wickets(),
+                legalBalls, s.overs(), s.runRate(), currentOver, null, List.of(), List.of()
         );
     }
 

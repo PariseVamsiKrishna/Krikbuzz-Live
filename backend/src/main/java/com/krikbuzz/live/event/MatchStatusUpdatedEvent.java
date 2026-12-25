@@ -5,5 +5,6 @@ public record MatchStatusUpdatedEvent(
         String status,
         String tossInfo,
         String venue,
-        boolean simulatorPaused
+        boolean simulatorPaused,
+        String mode
 ) {}

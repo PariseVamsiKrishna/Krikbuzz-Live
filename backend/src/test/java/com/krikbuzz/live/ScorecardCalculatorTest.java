@@ -92,5 +92,17 @@ class ScorecardCalculatorTest {
         assertEquals(1, sc6.bowlers().get(0).wickets());
         assertEquals("1.0", sc6.bowlers().get(0).overs());
         assertEquals(16, sc6.bowlers().get(0).runs());
+
+        // Bug #6: BYE and LEG_BYE add to team total and legal balls, NOT bowler conceded runs
+        List<Ball> withByes = List.of(
+                ball(1, 1, 1, "NONE", 2, 0, false, null, "R. Sharma", "M. Starc"),
+                ball(2, 1, 2, "BYE", 0, 4, false, null, "R. Sharma", "M. Starc"),
+                ball(3, 1, 3, "LEG_BYE", 0, 2, false, null, "R. Sharma", "M. Starc")
+        );
+        ScorecardDto scByes = calc.calculateScorecard(match, withByes, 1, null);
+        assertEquals(8, scByes.runs());
+        assertEquals(3, scByes.legalBalls());
+        assertEquals(2, scByes.bowlers().get(0).runs());
+        assertEquals(4.0, scByes.bowlers().get(0).economy());
     }
 }

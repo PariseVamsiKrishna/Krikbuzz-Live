@@ -91,17 +91,21 @@ public class RateLimitService {
                 }
             });
         }
-        Deque<Long> window = localWindows.computeIfAbsent(key, k -> new ArrayDeque<>());
-        synchronized (window) {
+        final RateLimitResult[] result = new RateLimitResult[1];
+        localWindows.compute(key, (k, existing) -> {
+            Deque<Long> window = existing != null ? existing : new ArrayDeque<>();
             prune(window, now);
             if (window.size() >= MAX_MESSAGES) {
                 long oldest = window.peekFirst();
                 long retryMs = Math.max(100L, (oldest + WINDOW_MS) - now);
-                return new RateLimitResult(false, (int) Math.ceil(retryMs / 1000.0));
+                result[0] = new RateLimitResult(false, (int) Math.ceil(retryMs / 1000.0));
+            } else {
+                window.addLast(now);
+                result[0] = new RateLimitResult(true, 0);
             }
-            window.addLast(now);
-            return new RateLimitResult(true, 0);
-        }
+            return window;
+        });
+        return result[0];
     }
 
     private void prune(Deque<Long> window, long now) {

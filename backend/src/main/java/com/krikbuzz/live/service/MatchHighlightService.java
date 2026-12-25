@@ -154,7 +154,9 @@ public class MatchHighlightService {
             String outName = (ball.getPlayerOut() != null && !ball.getPlayerOut().isBlank())
                     ? ball.getPlayerOut().trim()
                     : ball.getBatterName();
-            boolean isCatch = "CAUGHT".equals(wicketType);
+            boolean isCatch = "CAUGHT".equals(wicketType)
+                    || "CAUGHT_BEHIND".equals(wicketType)
+                    || "CAUGHT_AND_BOWLED".equals(wicketType);
             items.add(new MatchHighlight(
                     ball.getMatchId(), ball.getMatchCycle(), ball.getInnings(), ball.getSeq(),
                     ball.getOverNumber(), ball.getBallInOver(),

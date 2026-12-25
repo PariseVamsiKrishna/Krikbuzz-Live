@@ -62,7 +62,9 @@ public class SessionRegistry {
         synchronized (session.getLock()) {
             BufferedWsSession.State state = session.getState();
             if (state == BufferedWsSession.State.BUFFERING) {
-                session.enqueueLocked(seq, message);
+                if (!session.enqueueLocked(seq, message)) {
+                    overflowed = true;
+                }
             } else if (state == BufferedWsSession.State.LIVE) {
                 if (session.enqueueLocked(seq, message)) {
                     scheduleDrain = true;

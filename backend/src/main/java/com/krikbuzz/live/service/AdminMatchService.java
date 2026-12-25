@@ -136,10 +136,14 @@ public class AdminMatchService {
                 .orElseThrow(() -> AppException.notFound("Match not found: " + matchId));
 
         if (req != null) {
+            boolean finalized = match.isCountedInStandings();
             if (!isBlank(req.status())) {
                 String status = req.status().trim().toUpperCase(Locale.ROOT);
                 if (!VALID_STATUSES.contains(status)) {
                     throw AppException.badRequest("status must be LIVE, UPCOMING, or COMPLETED");
+                }
+                if (finalized && !"COMPLETED".equals(status)) {
+                    throw AppException.conflict("Match already finalized in league standings");
                 }
                 match.setStatus(status);
             }
@@ -170,17 +174,24 @@ public class AdminMatchService {
             }
             if (req.leagueId() != null) {
                 String lid = req.leagueId().trim();
-                if (lid.isEmpty()) {
+                String normalizedNext = lid.isEmpty() ? null : lid;
+                if (finalized && !Objects.equals(match.getLeagueId(), normalizedNext)) {
+                    throw AppException.conflict("Match already finalized in league standings");
+                }
+                if (normalizedNext == null) {
                     match.setLeagueId(null);
                 } else {
-                    leagueService.validateLeagueExists(lid);
-                    match.setLeagueId(lid);
+                    leagueService.validateLeagueExists(normalizedNext);
+                    match.setLeagueId(normalizedNext);
                 }
             }
             if (!isBlank(req.resultType())) {
                 String rt = req.resultType().trim().toUpperCase(Locale.ROOT);
                 if (!Set.of("WIN", "TIE", "DRAW", "NR").contains(rt)) {
                     throw AppException.badRequest("resultType must be WIN, TIE, DRAW, or NR");
+                }
+                if (finalized && !rt.equalsIgnoreCase(match.getResultType())) {
+                    throw AppException.conflict("Match already finalized in league standings");
                 }
                 match.setResultType(rt);
             }
@@ -191,7 +202,8 @@ public class AdminMatchService {
         statusSyncService.sync(match);
 
         eventPublisher.publishEvent(new MatchStatusUpdatedEvent(
-                match.getId(), match.getStatus(), match.getTossInfo(), match.getVenue(), match.isSimulatorPaused()));
+                match.getId(), match.getStatus(), match.getTossInfo(), match.getVenue(),
+                match.isSimulatorPaused(), match.getMode()));
         return matchService.toMatchDto(match);
     }
 

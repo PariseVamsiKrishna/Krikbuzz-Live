@@ -68,6 +68,9 @@ public class BallIngestionService {
     public RecordBallResult recordBall(String matchId, SimulateBallRequest req) {
         Match match = matchRepository.findByIdForUpdate(matchId)
                 .orElseThrow(() -> AppException.notFound("Match not found: " + matchId));
+        if ("COMPLETED".equalsIgnoreCase(match.getStatus())) {
+            throw AppException.conflict("Cannot record balls on a completed match");
+        }
 
         int cycle = match.getMatchCycle();
         short innings = match.getCurrentInnings();
@@ -198,7 +201,8 @@ public class BallIngestionService {
             eventPublisher.publishEvent(new InningsCompletedEvent(matchId, cycle, innings));
             if ("COMPLETED".equalsIgnoreCase(match.getStatus())) {
                 eventPublisher.publishEvent(new MatchStatusUpdatedEvent(
-                        matchId, "COMPLETED", match.getTossInfo(), match.getVenue(), match.isSimulatorPaused()));
+                        matchId, "COMPLETED", match.getTossInfo(), match.getVenue(),
+                        match.isSimulatorPaused(), match.getMode()));
             }
         }
 

@@ -40,15 +40,11 @@ public class BufferedWsSession {
 
     public boolean enqueueLocked(Integer seq, TextMessage message) {
         if (bufferSize.get() >= MAX_BUFFER_SIZE) {
-            if (state == State.LIVE) {
-                state = State.CLOSED;
-                buffer.clear();
-                bufferSize.set(0);
-                return false;
-            }
-            if (buffer.poll() != null) {
-                bufferSize.decrementAndGet();
-            }
+            // Never silently drop events (even while BUFFERING) — close so client reconnects cleanly from last seq
+            state = State.CLOSED;
+            buffer.clear();
+            bufferSize.set(0);
+            return false;
         }
         buffer.offer(new QueuedEvent(seq, message));
         bufferSize.incrementAndGet();

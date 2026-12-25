@@ -73,7 +73,9 @@ public class ScorecardCalculator {
 
             BowlerAccum bo = bowlers.computeIfAbsent(b.getBowlerName(), BowlerAccum::new);
             if (b.isLegal()) bo.legalBalls++;
-            bo.runs += b.getTotalRuns();
+            if (!"BYE".equals(extra) && !"LEG_BYE".equals(extra)) {
+                bo.runs += b.getTotalRuns();
+            }
             if (b.isWicket() && !"RUN_OUT".equalsIgnoreCase(b.getWicketType())) bo.wickets++;
         }
 

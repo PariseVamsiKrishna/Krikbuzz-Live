@@ -17,6 +17,9 @@ public interface PredictionRepository extends JpaRepository<Prediction, Long> {
     List<Prediction> findByMatchIdAndMatchCycleAndInningsAndOverNumberAndScoredFalse(
             String matchId, int matchCycle, short innings, int overNumber);
 
+    List<Prediction> findByMatchIdAndMatchCycleAndInningsAndScoredFalse(
+            String matchId, int matchCycle, short innings);
+
     @Query("SELECT p.userId, u.name, SUM(p.pointsAwarded), " +
             "SUM(CASE WHEN p.pointsAwarded = 10 THEN 1 ELSE 0 END), COUNT(p) " +
             "FROM Prediction p, User u " +

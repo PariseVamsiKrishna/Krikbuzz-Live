@@ -8,6 +8,7 @@ import com.krikbuzz.live.entity.User;
 import com.krikbuzz.live.exception.AppException;
 import com.krikbuzz.live.repository.UserRepository;
 import com.krikbuzz.live.security.JwtService;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,15 +36,19 @@ public class AuthService {
             throw AppException.conflict("An account with this email already exists");
         }
         // Always assign "fan" server-side, ignoring any role field sent by client
-        User user = userRepository.save(new User(
-                UUID.randomUUID(),
-                email,
-                passwordEncoder.encode(request.password()),
-                request.name().trim(),
-                "fan",
-                Instant.now()
-        ));
-        return toAuthResponse(user);
+        try {
+            User user = userRepository.saveAndFlush(new User(
+                    UUID.randomUUID(),
+                    email,
+                    passwordEncoder.encode(request.password()),
+                    request.name().trim(),
+                    "fan",
+                    Instant.now()
+            ));
+            return toAuthResponse(user);
+        } catch (DataIntegrityViolationException ex) {
+            throw AppException.conflict("An account with this email already exists");
+        }
     }
 
     @Transactional(readOnly = true)

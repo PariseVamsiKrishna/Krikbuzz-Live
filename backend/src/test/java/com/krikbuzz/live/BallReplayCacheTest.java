@@ -57,5 +57,12 @@ class BallReplayCacheTest {
         cache.evict("m1");
         assertFalse(cache.hasMatch("m1"));
         assertNull(cache.getSince("m1", 5));
+
+        // Bug #8: commentary arriving before put() is retained and applied immediately when put() runs
+        cache.updateCommentary("m2", 1, "Early AI line");
+        cache.put("m2", 1, ballMsg(1, ""));
+        JsonNode early = mapper.readTree(cache.getSince("m2", 0).get(0).getPayload());
+        assertEquals("Early AI line", early.get("commentary").asText());
+        assertEquals("Early AI line", early.get("ball").get("aiCommentary").asText());
     }
 }

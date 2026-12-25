@@ -34,11 +34,20 @@ class DatabaseUrlEnvironmentPostProcessorTest {
 
         processor.postProcessEnvironment(env, new SpringApplication());
 
-        assertEquals(
-                "jdbc:postgresql://aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0",
+        assertEquals("jdbc:postgresql://aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0",
                 env.getProperty("spring.datasource.url")
         );
         assertEquals("p@ss", env.getProperty("spring.datasource.password"));
+    }
+
+    @Test
+    void preservesLiteralPlusInUnencodedPassword() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("DATABASE_URL", "postgresql://postgres.abc:a+b+c@aws-0-eu-central-1.pooler.supabase.com:5432/postgres");
+
+        processor.postProcessEnvironment(env, new SpringApplication());
+
+        assertEquals("a+b+c", env.getProperty("spring.datasource.password"));
     }
 
     @Test

@@ -3,11 +3,14 @@ package com.krikbuzz.live.service;
 import com.krikbuzz.live.dto.CreatePredictionRequest;
 import com.krikbuzz.live.dto.LeaderboardEntryDto;
 import com.krikbuzz.live.dto.PredictionDto;
+import com.krikbuzz.live.entity.Ball;
 import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.entity.Prediction;
+import com.krikbuzz.live.event.InningsCompletedEvent;
 import com.krikbuzz.live.event.LeaderboardUpdatedEvent;
 import com.krikbuzz.live.event.OverCompletedEvent;
 import com.krikbuzz.live.exception.AppException;
+import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.repository.PredictionRepository;
 import org.springframework.context.ApplicationEventPublisher;
@@ -22,7 +25,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,15 +38,18 @@ public class PredictionService {
 
     private final PredictionRepository predictionRepository;
     private final MatchRepository matchRepository;
+    private final BallRepository ballRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     public PredictionService(
             PredictionRepository predictionRepository,
             MatchRepository matchRepository,
+            BallRepository ballRepository,
             ApplicationEventPublisher eventPublisher
     ) {
         this.predictionRepository = predictionRepository;
         this.matchRepository = matchRepository;
+        this.ballRepository = ballRepository;
         this.eventPublisher = eventPublisher;
     }
 
@@ -53,7 +61,7 @@ public class PredictionService {
         if (req.innings() == null || req.over() == null || req.innings() < 1 || req.over() < 1) {
             throw new AppException(HttpStatus.BAD_REQUEST, "Valid innings and over are required");
         }
-        Match match = matchRepository.findById(matchId)
+        Match match = matchRepository.findByIdForUpdate(matchId)
                 .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Match not found"));
         if (!"LIVE".equalsIgnoreCase(match.getStatus())) {
             throw new AppException(HttpStatus.CONFLICT, "Predictions are only open for live matches");
@@ -118,6 +126,38 @@ public class PredictionService {
             p.setScored(true);
         }
         predictionRepository.saveAll(pending);
+        List<LeaderboardEntryDto> board = buildLeaderboard(event.matchId(), event.matchCycle());
+        eventPublisher.publishEvent(new LeaderboardUpdatedEvent(event.matchId(), board));
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onInningsCompleted(InningsCompletedEvent event) {
+        List<Prediction> pending = predictionRepository
+                .findByMatchIdAndMatchCycleAndInningsAndScoredFalse(
+                        event.matchId(), event.matchCycle(), (short) event.innings());
+        if (pending.isEmpty()) {
+            return;
+        }
+        List<Ball> inningsBalls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(
+                event.matchId(), event.matchCycle(), (short) event.innings());
+        Map<Integer, Integer> runsByOver = new HashMap<>();
+        for (Ball b : inningsBalls) {
+            runsByOver.merge(b.getOverNumber(), b.getTotalRuns(), Integer::sum);
+        }
+        List<Prediction> toScore = new ArrayList<>();
+        for (Prediction p : pending) {
+            Integer overRuns = runsByOver.get(p.getOverNumber());
+            if (overRuns != null) {
+                p.setPointsAwarded(scoreBucket(p.getBucket(), overRuns));
+                p.setScored(true);
+                toScore.add(p);
+            }
+        }
+        if (toScore.isEmpty()) {
+            return;
+        }
+        predictionRepository.saveAll(toScore);
         List<LeaderboardEntryDto> board = buildLeaderboard(event.matchId(), event.matchCycle());
         eventPublisher.publishEvent(new LeaderboardUpdatedEvent(event.matchId(), board));
     }

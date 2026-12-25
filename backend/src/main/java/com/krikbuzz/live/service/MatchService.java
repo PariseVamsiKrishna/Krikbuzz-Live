@@ -59,16 +59,23 @@ public class MatchService {
             throw AppException.notFound("Match not found: " + matchId);
         }
         int safeSince = Math.max(0, since);
-        List<Ball> balls = ballRepository.findByMatchIdAndSeqGreaterThanOrderBySeqAsc(matchId, safeSince);
+        List<Ball> balls;
+        if (safeSince == 0) {
+            balls = new ArrayList<>(ballRepository.findTop500ByMatchIdOrderBySeqDesc(matchId));
+            Collections.reverse(balls);
+        } else {
+            balls = ballRepository.findByMatchIdAndSeqGreaterThanOrderBySeqAsc(matchId, safeSince);
+        }
         if (balls.isEmpty()) return List.of();
 
+        int baselineSeq = safeSince > 0 ? safeSince : balls.get(0).getSeq() - 1;
         Map<String, int[]> baseline = new HashMap<>();
-        if (safeSince > 0) {
+        if (baselineSeq > 0) {
             Set<String> seen = new HashSet<>();
             for (Ball b : balls) {
                 String key = b.getMatchCycle() + ":" + b.getInnings();
                 if (seen.add(key)) {
-                    Object[] raw = ballRepository.sumStateUpToSeq(matchId, b.getMatchCycle(), b.getInnings(), safeSince);
+                    Object[] raw = ballRepository.sumStateUpToSeq(matchId, b.getMatchCycle(), b.getInnings(), baselineSeq);
                     Object[] row = (raw.length == 1 && raw[0] instanceof Object[] nested) ? nested : raw;
                     baseline.put(key, new int[]{
                             row[0] == null ? 0 : ((Number) row[0]).intValue(),

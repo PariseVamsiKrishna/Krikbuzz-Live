@@ -41,15 +41,14 @@ public class ModerationService {
             ObjectMapper objectMapper,
             @Value("${app.llm.provider:groq}") String provider,
             @Value("${app.llm.api-key:}") String apiKey,
-            @Value("${app.llm.model:llama-3.1-8b-instant}") String model,
+            @Value("${app.llm.model:}") String model,
             @Value("${app.llm.base-url:}") String baseUrl,
             @Value("${app.llm.timeout-ms:2500}") int timeoutMs
     ) {
         this.objectMapper = objectMapper;
         String prov = provider == null ? "groq" : provider.trim().toLowerCase(Locale.ROOT);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.model = (model != null && !model.isBlank()) ? model.trim()
-                : ("gemini".equals(prov) ? "gemini-2.0-flash" : "llama-3.1-8b-instant");
+        this.model = BallCommentaryService.resolveModel(prov, model);
         this.baseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.trim()
                 : switch (prov) {
                     case "gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -64,7 +63,11 @@ public class ModerationService {
 
     public Result check(String text) {
         String normalized = normalize(text);
-        if (BLOCKLIST_PATTERN.matcher(normalized).find()) {
+        String joinedPunct = normalize(text.replaceAll("(?<=[a-zA-Z0-9])[._\\-*]+(?=[a-zA-Z0-9])", ""));
+        String deSpaced = normalized.replaceAll("\\b([a-z])\\s+(?=[a-z]\\b)", "$1");
+        if (BLOCKLIST_PATTERN.matcher(normalized).find()
+                || BLOCKLIST_PATTERN.matcher(joinedPunct).find()
+                || BLOCKLIST_PATTERN.matcher(deSpaced).find()) {
             return new Result(false, "Contains abusive or prohibited language");
         }
         if (apiKey.isEmpty()) {

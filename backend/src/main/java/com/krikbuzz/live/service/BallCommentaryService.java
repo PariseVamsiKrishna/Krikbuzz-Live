@@ -52,7 +52,7 @@ public class BallCommentaryService {
             ObjectMapper objectMapper,
             @Value("${app.llm.provider:groq}") String provider,
             @Value("${app.llm.api-key:}") String apiKey,
-            @Value("${app.llm.model:llama-3.1-8b-instant}") String model,
+            @Value("${app.llm.model:}") String model,
             @Value("${app.llm.base-url:}") String baseUrl,
             @Value("${app.llm.timeout-ms:2500}") int timeoutMs
     ) {
@@ -62,8 +62,7 @@ public class BallCommentaryService {
         this.objectMapper = objectMapper;
         this.provider = provider == null ? "groq" : provider.trim().toLowerCase(Locale.ROOT);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.model = (model != null && !model.isBlank()) ? model.trim()
-                : ("gemini".equals(this.provider) ? "gemini-2.0-flash" : "llama-3.1-8b-instant");
+        this.model = resolveModel(this.provider, model);
         this.baseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.trim()
                 : switch (this.provider) {
                     case "gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -74,6 +73,17 @@ public class BallCommentaryService {
         factory.setConnectTimeout(Duration.ofMillis(timeoutMs));
         factory.setReadTimeout(Duration.ofMillis(timeoutMs));
         this.restClient = RestClient.builder().requestFactory(factory).build();
+    }
+
+    static String resolveModel(String provider, String model) {
+        if (model != null && !model.isBlank()) {
+            return model.trim();
+        }
+        return switch (provider) {
+            case "gemini" -> "gemini-2.0-flash";
+            case "openai" -> "gpt-4o-mini";
+            default -> "llama-3.1-8b-instant";
+        };
     }
 
     @Async

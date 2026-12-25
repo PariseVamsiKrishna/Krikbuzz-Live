@@ -106,6 +106,25 @@ class WebSocketBehaviorTest {
     }
 
     @Test
+    void bufferingOverflowClosesSessionInsteadOfDroppingBalls() {
+        SessionRegistry registry = new SessionRegistry();
+        try {
+            StubWebSocketSession raw = new StubWebSocketSession("overflow-1", URI.create("ws://localhost/ws?matchId=demo&since=0"));
+            BufferedWsSession buffered = new BufferedWsSession("overflow-1", "demo", raw);
+            registry.register("demo", buffered);
+
+            for (int i = 1; i <= BufferedWsSession.MAX_BUFFER_SIZE + 1; i++) {
+                registry.fanOut("demo", i, new TextMessage("{\"seq\":" + i + "}"));
+            }
+            assertEquals(0, registry.getActiveSubscriberCount("demo"));
+            assertTrue(raw.closed.get());
+            assertEquals(BufferedWsSession.State.CLOSED, buffered.getState());
+        } finally {
+            registry.shutdown();
+        }
+    }
+
+    @Test
     void matchIsolationAndSlowOrFailingClientDoesNotBlockHealthyClient() throws Exception {
         SessionRegistry registry = new SessionRegistry();
         BallEventBroadcastListener listener = new BallEventBroadcastListener(

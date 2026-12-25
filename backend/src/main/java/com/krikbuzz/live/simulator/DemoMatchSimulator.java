@@ -71,8 +71,9 @@ public class DemoMatchSimulator {
                     .setIfAbsent(lockKey, instanceId, Duration.ofMillis(2500));
             return Boolean.TRUE.equals(acquired);
         } catch (Exception e) {
-            log.debug("Redis simulator lock unavailable, proceeding locally: {}", e.getMessage());
-            return true;
+            // Fail closed when Redis is enabled so two instances cannot emit duplicate balls during an outage
+            log.warn("Redis simulator lock unavailable, skipping tick for {}: {}", matchId, e.getMessage());
+            return false;
         }
     }
 }

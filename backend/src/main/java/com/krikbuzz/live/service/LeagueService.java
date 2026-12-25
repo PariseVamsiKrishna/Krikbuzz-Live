@@ -6,6 +6,7 @@ import com.krikbuzz.live.entity.LeagueStanding;
 import com.krikbuzz.live.entity.LeagueStandingId;
 import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.exception.AppException;
+import com.krikbuzz.live.realtime.BallReplayCache;
 import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.LeagueRepository;
 import com.krikbuzz.live.repository.LeagueStandingRepository;
@@ -34,6 +35,7 @@ public class LeagueService {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final MatchService matchService;
+    private final BallReplayCache replayCache;
     private final JdbcTemplate jdbcTemplate;
 
     public LeagueService(
@@ -42,6 +44,7 @@ public class LeagueService {
             MatchRepository matchRepository,
             BallRepository ballRepository,
             MatchService matchService,
+            BallReplayCache replayCache,
             JdbcTemplate jdbcTemplate
     ) {
         this.leagueRepository = leagueRepository;
@@ -49,6 +52,7 @@ public class LeagueService {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.matchService = matchService;
+        this.replayCache = replayCache;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -171,9 +175,22 @@ public class LeagueService {
         League league = leagueRepository.findById(match.getLeagueId()).orElse(null);
         if (league == null) return;
 
+        String explicitType = match.getResultType() == null ? "" : match.getResultType().trim().toUpperCase(Locale.ROOT);
+        int cycle = match.getMatchCycle();
+        int inn1Runs = 0;
+        int inn2Runs = 0;
+        if (!"DRAW".equals(explicitType) && !"NR".equals(explicitType) && !"TIE".equals(explicitType)) {
+            if (match.getLastSeq() <= 0
+                    || ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(match.getId(), cycle, (short) 2).isEmpty()) {
+                // Avoid recording a false TIE (0-0) or premature WIN when no second innings exists; require explicit resultType
+                return;
+            }
+            inn1Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1);
+            inn2Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 2);
+        }
+
         String team1 = match.resolveBattingTeam(1);
         String team2 = match.resolveBattingTeam(2);
-        String explicitType = match.getResultType() == null ? "" : match.getResultType().trim().toUpperCase(Locale.ROOT);
 
         LeagueStanding s1 = getOrCreateStanding(league.getId(), team1);
         LeagueStanding s2 = getOrCreateStanding(league.getId(), team2);
@@ -197,9 +214,6 @@ public class LeagueService {
             s1.setPoints(s1.getPoints() + league.getPointsTie());
             s2.setPoints(s2.getPoints() + league.getPointsTie());
         } else {
-            int cycle = match.getMatchCycle();
-            int inn1Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1);
-            int inn2Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 2);
             if (inn1Runs > inn2Runs) {
                 s1.setWon(s1.getWon() + 1);
                 s2.setLost(s2.getLost() + 1);
@@ -253,6 +267,9 @@ public class LeagueService {
                 jdbcTemplate.update("DELETE FROM innings_summaries WHERE match_id IN (" + placeholders + ")", args);
                 // Cascades upcoming_matches, live_matches, completed_matches, match_highlights
                 jdbcTemplate.update("DELETE FROM matches WHERE id IN (" + placeholders + ")", args);
+                for (String matchId : matchIds) {
+                    replayCache.evict(matchId);
+                }
             }
             // Cascades league_standings
             jdbcTemplate.update("DELETE FROM leagues WHERE id = ?", leagueId);

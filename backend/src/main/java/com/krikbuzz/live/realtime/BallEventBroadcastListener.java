@@ -112,6 +112,7 @@ public class BallEventBroadcastListener {
             msg.put("tossInfo", event.tossInfo());
             msg.put("venue", event.venue());
             msg.put("simulatorPaused", event.simulatorPaused());
+            msg.put("mode", event.mode());
             realtimeEventBus.publish(event.matchId(), "match_status", null, objectMapper.writeValueAsString(msg));
         } catch (Exception e) {
             log.error("Failed broadcasting match_status for match {}: {}", event.matchId(), e.getMessage());

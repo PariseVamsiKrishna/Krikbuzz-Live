@@ -19,19 +19,30 @@ public class BallReplayCache {
     public static final int MAX_BALLS_PER_MATCH = 300;
 
     private final Map<String, ConcurrentSkipListMap<Integer, TextMessage>> cache = new ConcurrentHashMap<>();
+    private final Map<String, Map<Integer, String>> pendingCommentary = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
 
     public BallReplayCache(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
-    public void put(String matchId, int seq, TextMessage message) {
+    public synchronized void put(String matchId, int seq, TextMessage message) {
         if (matchId == null || message == null || seq <= 0) return;
+        Map<Integer, String> pending = pendingCommentary.get(matchId);
+        String earlyCommentary = pending != null ? pending.remove(seq) : null;
+        if (pending != null && pending.isEmpty()) {
+            pendingCommentary.remove(matchId);
+        }
+        TextMessage finalMsg = earlyCommentary != null ? patchCommentary(message, matchId, seq, earlyCommentary) : message;
+
         ConcurrentSkipListMap<Integer, TextMessage> bySeq =
                 cache.computeIfAbsent(matchId, k -> new ConcurrentSkipListMap<>());
-        bySeq.put(seq, message);
+        bySeq.put(seq, finalMsg);
         while (bySeq.size() > MAX_BALLS_PER_MATCH) {
-            bySeq.pollFirstEntry();
+            var evicted = bySeq.pollFirstEntry();
+            if (evicted != null && pending != null) {
+                pending.remove(evicted.getKey());
+            }
         }
     }
 
@@ -40,11 +51,18 @@ public class BallReplayCache {
         return bySeq != null && !bySeq.isEmpty();
     }
 
+    public record CachedBall(int seq, TextMessage message) {}
+
+    public List<TextMessage> getSince(String matchId, int since) {
+        List<CachedBall> entries = getEntriesSince(matchId, since);
+        return entries == null ? null : entries.stream().map(CachedBall::message).toList();
+    }
+
     /**
-     * Returns pre-serialized ball frames strictly with seq > since in ascending order,
+     * Returns cached (seq, message) entries strictly with seq > since in ascending order,
      * or null when the cache cannot guarantee a gap-free replay (caller falls back to DB).
      */
-    public List<TextMessage> getSince(String matchId, int since) {
+    public List<CachedBall> getEntriesSince(String matchId, int since) {
         ConcurrentSkipListMap<Integer, TextMessage> bySeq = cache.get(matchId);
         if (bySeq == null || bySeq.isEmpty()) {
             return null;
@@ -56,31 +74,44 @@ public class BallReplayCache {
         if (since > 0 && since < firstSeq - 1) {
             return null;
         }
-        return new ArrayList<>(bySeq.tailMap(since, false).values());
+        return bySeq.tailMap(since, false).entrySet().stream()
+                .map(e -> new CachedBall(e.getKey(), e.getValue()))
+                .toList();
     }
 
-    public void updateCommentary(String matchId, int seq, String commentary) {
+    public synchronized void updateCommentary(String matchId, int seq, String commentary) {
+        if (matchId == null || seq <= 0 || commentary == null) return;
         ConcurrentSkipListMap<Integer, TextMessage> bySeq = cache.get(matchId);
-        if (bySeq == null) return;
-        bySeq.computeIfPresent(seq, (k, existing) -> {
-            try {
-                if (objectMapper.readTree(existing.getPayload()) instanceof ObjectNode root) {
-                    root.put("commentary", commentary);
-                    if (root.get("ball") instanceof ObjectNode ballNode) {
-                        ballNode.put("commentary", commentary);
-                        ballNode.put("aiCommentary", commentary);
-                    }
-                    return new TextMessage(objectMapper.writeValueAsString(root));
-                }
-            } catch (Exception e) {
-                log.debug("Failed patching cached commentary for {} seq={}: {}", matchId, seq, e.getMessage());
-            }
-            return existing;
-        });
+        if (bySeq != null && bySeq.containsKey(seq)) {
+            bySeq.computeIfPresent(seq, (k, existing) -> patchCommentary(existing, matchId, seq, commentary));
+            return;
+        }
+        // Commentary arrived before BallEventBroadcastListener.put; stash so put() applies it immediately
+        Map<Integer, String> pending = pendingCommentary.computeIfAbsent(matchId, k -> new ConcurrentHashMap<>());
+        if (pending.size() < MAX_BALLS_PER_MATCH) {
+            pending.put(seq, commentary);
+        }
     }
 
-    public void evict(String matchId) {
+    private TextMessage patchCommentary(TextMessage existing, String matchId, int seq, String commentary) {
+        try {
+            if (objectMapper.readTree(existing.getPayload()) instanceof ObjectNode root) {
+                root.put("commentary", commentary);
+                if (root.get("ball") instanceof ObjectNode ballNode) {
+                    ballNode.put("commentary", commentary);
+                    ballNode.put("aiCommentary", commentary);
+                }
+                return new TextMessage(objectMapper.writeValueAsString(root));
+            }
+        } catch (Exception e) {
+            log.debug("Failed patching cached commentary for {} seq={}: {}", matchId, seq, e.getMessage());
+        }
+        return existing;
+    }
+
+    public synchronized void evict(String matchId) {
         cache.remove(matchId);
+        pendingCommentary.remove(matchId);
     }
 
     public int cachedCount(String matchId) {

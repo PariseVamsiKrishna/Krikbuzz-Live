@@ -18,18 +18,18 @@ import java.util.UUID;
 
 @Service
 public class JwtService {
+    private static final String LEGACY_DEV_SECRET = "krikbuzz-live-dev-secret-key-please-override-in-production-2026";
     private final SecretKey key;
     private final long expirationHours;
 
     public JwtService(
-            @Value("${app.jwt.secret}") String secret,
+            @Value("${app.jwt.secret:}") String secret,
             @Value("${app.jwt.expiration-hours:24}") long expirationHours
     ) {
-        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length < 32) {
-            byte[] padded = new byte[32];
-            System.arraycopy(bytes, 0, padded, 0, bytes.length);
-            bytes = padded;
+        String trimmed = secret == null ? "" : secret.trim();
+        byte[] bytes = trimmed.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length < 32 || LEGACY_DEV_SECRET.equals(trimmed)) {
+            throw new IllegalStateException("JWT_SECRET must be set to a strong secret of at least 32 characters");
         }
         this.key = Keys.hmacShaKeyFor(bytes);
         this.expirationHours = expirationHours;
