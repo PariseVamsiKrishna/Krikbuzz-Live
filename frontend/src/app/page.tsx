@@ -8,6 +8,7 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { AskAiView } from "@/components/AskAiView";
 import { AuthModal } from "@/components/AuthModal";
 import { AuthScreen } from "@/components/AuthScreen";
+import { FanChatView } from "@/components/FanChatView";
 import { HomeSidebar, HomeTab } from "@/components/HomeSidebar";
 import { LeaguesView } from "@/components/LeaguesView";
 import { LiveFeedView } from "@/components/LiveFeedView";
@@ -39,6 +40,8 @@ const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   scorecard: { title: "Scorecard", desc: "Full batting & bowling scorecard for both innings" },
   stats: { title: "Stats", desc: "Runs-per-over line chart & key match stats" },
   highlights: { title: "Highlights", desc: "Centuries, fifties, catch outs, wickets & boundaries" },
+  leaderboard: { title: "Leaderboard", desc: "Live prediction rankings updated automatically after every over" },
+  chat: { title: "Fan Chat", desc: "Real-time moderated match chat (max 5 msgs per 10s)" },
   team: { title: "Team", desc: "Squads and playing lineups" },
   ask: { title: "Ask AI", desc: "Live match context synced for grounded explanations" },
   admin: { title: "Admin Studio", desc: "Schedule matches, run toss & score ball-by-ball" },
@@ -214,6 +217,7 @@ function AuthenticatedMatchCentre({
     balls,
     overStats,
     leaderboard,
+    chatMessages,
     myPredictions,
     connectionState,
     isMockMode,
@@ -224,6 +228,7 @@ function AuthenticatedMatchCentre({
     error,
     retry,
     submitPrediction,
+    sendChat,
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,
@@ -828,6 +833,32 @@ function AuthenticatedMatchCentre({
                 />
               )}
 
+              {activeView === "leaderboard" && (
+                <PredictionsView
+                  mode="leaderboard"
+                  match={match}
+                  myPredictions={myPredictions}
+                  leaderboard={leaderboard}
+                  user={user}
+                  isMockMode={isMockMode}
+                  token={token}
+                  onSubmitPrediction={submitPrediction}
+                  onRequireAuth={() => setAuthOpen(true)}
+                />
+              )}
+
+              {activeView === "chat" && (
+                <FanChatView
+                  matchId={selectedMatchId}
+                  messages={chatMessages}
+                  user={user}
+                  token={token}
+                  isMockMode={isMockMode}
+                  onSendMessage={sendChat}
+                  onRequireAuth={() => setAuthOpen(true)}
+                />
+              )}
+
               {activeView === "team" && <TeamView match={match} scorecard={scorecard} />}
 
               {activeView === "ask" && (
@@ -953,6 +984,26 @@ function AuthenticatedMatchCentre({
                   className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
                 >
                   Highlights
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView("leaderboard");
+                    setSearchOpen(false);
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                >
+                  Leaderboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView("chat");
+                    setSearchOpen(false);
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                >
+                  Fan Chat
                 </button>
                 <button
                   type="button"

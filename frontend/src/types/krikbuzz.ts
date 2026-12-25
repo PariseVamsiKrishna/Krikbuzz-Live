@@ -171,6 +171,15 @@ export interface LeaderboardEntry {
   totalPredictions: number;
 }
 
+export interface ChatMessage {
+  id: number;
+  matchId: string;
+  userId: string;
+  userName: string;
+  text: string;
+  createdAt: string;
+}
+
 export type MatchCategory = "live" | "upcoming" | "completed";
 
 export interface CategoryMatchesPage {
@@ -223,7 +232,7 @@ export interface MatchContextPayload {
   }>;
 }
 
-export type NavView = "home" | "live" | "scorecard" | "stats" | "highlights" | "team" | "ask" | "admin";
+export type NavView = "home" | "live" | "scorecard" | "stats" | "highlights" | "team" | "chat" | "leaderboard" | "ask" | "admin";
 
 export type FeedFilter = "all" | "highlights";
 

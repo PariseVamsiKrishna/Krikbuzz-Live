@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BarChart3, ClipboardList, Home, Radio, Sparkles } from "lucide-react";
+import { Activity, BarChart3, ClipboardList, Home, MessageSquare, Radio, Sparkles } from "lucide-react";
 import { NavView } from "@/types/krikbuzz";
 
 interface MobileNavProps {
@@ -14,6 +14,7 @@ const BASE_ITEMS: Array<{ id: NavView; label: string; icon: typeof Home }> = [
   { id: "live", label: "Live", icon: Activity },
   { id: "scorecard", label: "Score", icon: ClipboardList },
   { id: "stats", label: "Stats", icon: BarChart3 },
+  { id: "chat", label: "Chat", icon: MessageSquare },
   { id: "ask", label: "Ask AI", icon: Sparkles },
 ];
 

@@ -11,9 +11,11 @@ import {
   ChevronRight,
   ClipboardList,
   Home,
+  MessageSquare,
   Radio,
   Search,
   Sparkles,
+  Trophy,
   Users,
 } from "lucide-react";
 import { FeedFilter, NavView, User } from "@/types/krikbuzz";
@@ -79,6 +81,8 @@ export function Sidebar({
     { id: "scorecard", label: "Scorecard", icon: ClipboardList },
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "highlights", label: "Highlights", icon: Award },
+    { id: "leaderboard", label: "Leaderboard", icon: Trophy },
+    { id: "chat", label: "Fan Chat", icon: MessageSquare },
     { id: "team", label: "Team", icon: Users },
   ];
 

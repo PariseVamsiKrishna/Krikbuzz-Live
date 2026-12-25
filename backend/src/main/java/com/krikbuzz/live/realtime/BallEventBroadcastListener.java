@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.dto.BallDto;
 import com.krikbuzz.live.dto.ScorecardDto;
 import com.krikbuzz.live.event.BallRecordedEvent;
+import com.krikbuzz.live.event.ChatMessageSentEvent;
 import com.krikbuzz.live.event.CommentaryUpdatedEvent;
+import com.krikbuzz.live.event.LeaderboardUpdatedEvent;
 import com.krikbuzz.live.event.MatchStatusUpdatedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,6 +115,32 @@ public class BallEventBroadcastListener {
             realtimeEventBus.publish(event.matchId(), "match_status", null, objectMapper.writeValueAsString(msg));
         } catch (Exception e) {
             log.error("Failed broadcasting match_status for match {}: {}", event.matchId(), e.getMessage());
+        }
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onLeaderboardUpdated(LeaderboardUpdatedEvent event) {
+        try {
+            Map<String, Object> msg = new LinkedHashMap<>();
+            msg.put("type", "leaderboard_update");
+            msg.put("matchId", event.matchId());
+            msg.put("leaderboard", event.leaderboard());
+            realtimeEventBus.publish(event.matchId(), "leaderboard_update", null, objectMapper.writeValueAsString(msg));
+        } catch (Exception e) {
+            log.error("Failed broadcasting leaderboard_update for match {}: {}", event.matchId(), e.getMessage());
+        }
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onChatMessageSent(ChatMessageSentEvent event) {
+        try {
+            Map<String, Object> msg = new LinkedHashMap<>();
+            msg.put("type", "chat");
+            msg.put("matchId", event.matchId());
+            msg.put("message", event.message());
+            realtimeEventBus.publish(event.matchId(), "chat", null, objectMapper.writeValueAsString(msg));
+        } catch (Exception e) {
+            log.error("Failed broadcasting chat for match {}: {}", event.matchId(), e.getMessage());
         }
     }
 }

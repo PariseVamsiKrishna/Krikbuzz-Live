@@ -1,6 +1,7 @@
 import {
   AuthResponse,
   Ball,
+  ChatMessage,
   CreateLeaguePayload,
   CreateMatchPayload,
   CategoryMatchesPage,
@@ -30,10 +31,12 @@ export const FORCE_MOCK_MODE =
 export class ApiClientError extends Error {
   status: number;
   reason?: string;
-  constructor(status: number, message: string, reason?: string) {
+  retryAfterSeconds?: number;
+  constructor(status: number, message: string, reason?: string, retryAfterSeconds?: number) {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -67,14 +70,22 @@ async function request<T>(
     if (!res.ok) {
       let message = `Request failed (${res.status})`;
       let reason: string | undefined;
+      let retryAfterSeconds: number | undefined;
       try {
         const data = await res.json();
         message = data.message || data.error || message;
         reason = data.reason;
+        if (typeof data.retryAfterSeconds === "number") {
+          retryAfterSeconds = data.retryAfterSeconds;
+        }
       } catch {
         // ignore JSON parse failure
       }
-      throw new ApiClientError(res.status, message, reason);
+      if (retryAfterSeconds === undefined) {
+        const hdr = res.headers.get("Retry-After");
+        if (hdr && /^\d+$/.test(hdr)) retryAfterSeconds = Number(hdr);
+      }
+      throw new ApiClientError(res.status, message, reason, retryAfterSeconds);
     }
     return res.json();
   } catch (err) {
@@ -124,6 +135,18 @@ export const api = {
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(
       `/api/matches/${matchId}/leaderboard`
+    ),
+
+  getChat: (matchId: string) =>
+    request<{ messages: ChatMessage[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/chat`
+    ),
+
+  sendChat: (matchId: string, text: string, token: string) =>
+    request<{ message: ChatMessage }>(
+      `/api/matches/${encodeURIComponent(matchId)}/chat`,
+      { method: "POST", body: JSON.stringify({ text }) },
+      token
     ),
 
   placePrediction: (

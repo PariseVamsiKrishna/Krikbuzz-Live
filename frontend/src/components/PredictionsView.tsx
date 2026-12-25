@@ -48,16 +48,21 @@ export function PredictionsView({
   const currentInnings = match?.currentInnings ?? 1;
   const currentOver = match?.currentOver ?? 1;
   const targetOver = currentOver + 1;
+  const maxOvers = match?.oversPerInnings ?? 5;
+  const isMatchLive = (match?.status || "").toUpperCase() === "LIVE";
+  const hasNextOver = targetOver <= maxOvers;
 
   const existingForTarget = myPredictions.find(
     (p) => p.innings === currentInnings && p.over === targetOver && !p.scored
   );
+  const canPredict = isMatchLive && hasNextOver && !existingForTarget && !submitting;
 
   async function handlePick(bucket: "0-5" | "6-10" | "11+") {
     if (!isMockMode && (!token || !user)) {
       onRequireAuth();
       return;
     }
+    if (!canPredict) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -103,14 +108,26 @@ export function PredictionsView({
               </div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
                 <Lock className="h-3 w-3" />
-                Over {currentOver} locked
+                {!isMatchLive
+                  ? "Match not live"
+                  : !hasNextOver
+                  ? "Final over — closed"
+                  : existingForTarget
+                  ? `Over ${targetOver} locked in`
+                  : `Over ${currentOver} locked`}
               </span>
             </div>
 
             <p className="mb-4 text-xs text-zinc-400">
-              How many total runs will be scored in Over {targetOver}? Exact bucket earns{" "}
-              <span className="font-semibold text-emerald-400">+10 pts</span>, adjacent earns{" "}
-              <span className="font-semibold text-amber-300">+3 pts</span>.
+              {!hasNextOver ? (
+                <>All overs in Innings {currentInnings} have already started.</>
+              ) : (
+                <>
+                  How many total runs will be scored in Over {targetOver}? Exact bucket earns{" "}
+                  <span className="font-semibold text-emerald-400">+10 pts</span>, adjacent earns{" "}
+                  <span className="font-semibold text-amber-300">+3 pts</span>.
+                </>
+              )}
             </p>
 
             <div className="grid grid-cols-3 gap-3">
@@ -121,7 +138,7 @@ export function PredictionsView({
                     key={b.value}
                     type="button"
                     whileTap={{ scale: 0.97 }}
-                    disabled={submitting || Boolean(existingForTarget)}
+                    disabled={!canPredict}
                     onClick={() => handlePick(b.value)}
                     className={`flex flex-col items-center justify-center rounded-2xl border px-3 py-5 transition focus-visible:outline-2 focus-visible:outline-white/70 disabled:cursor-not-allowed ${
                       picked

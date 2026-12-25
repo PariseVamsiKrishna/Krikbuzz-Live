@@ -15,6 +15,7 @@ import {
 import {
   Ball,
   CategoryMatchesPage,
+  ChatMessage,
   ConnectionState,
   CreateMatchPayload,
   InningsSummary,
@@ -51,6 +52,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [myPredictions, setMyPredictions] = useState<Prediction[]>([]);
   const [inningsSummaries, setInningsSummaries] = useState<InningsSummary[]>([]);
   const [connectionState, setConnectionState] = useState<ConnectionState>(
@@ -78,6 +80,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mockStateRef = useRef<MockEngineState | null>(null);
   const mockEnginesRef = useRef<Map<string, MockEngineState>>(new Map());
+  const nextMockChatIdRef = useRef<number>(1);
   const matchIdRef = useRef<string | null>(matchId);
   const tokenRef = useRef<string | null>(token ?? null);
   const retryAttemptRef = useRef<number>(0);
@@ -525,6 +528,15 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
             }
             break;
           }
+          case "chat": {
+            if (msg.message && typeof msg.message.id === "number") {
+              const incoming: ChatMessage = msg.message;
+              setChatMessages((prev) =>
+                prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming].slice(-100)
+              );
+            }
+            break;
+          }
           case "innings_summary": {
             if (Array.isArray(msg.highlights)) {
               setInningsSummaries((prev) => {
@@ -613,9 +625,10 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     }
 
     try {
-      const [matchRes, lbRes] = await Promise.allSettled([
+      const [matchRes, lbRes, chatRes] = await Promise.allSettled([
         api.getMatches(),
         api.getLeaderboard(matchId),
+        api.getChat(matchId),
       ]);
       if (matchRes.status !== "fulfilled") {
         throw matchRes.reason;
@@ -631,6 +644,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
       }
       setLeaderboard(lbRes.status === "fulfilled" ? lbRes.value.leaderboard || [] : []);
+      setChatMessages(chatRes.status === "fulfilled" ? chatRes.value.messages || [] : []);
       setIsMockMode(false);
       setLoading(false);
       connectLiveWs();
@@ -658,6 +672,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     resetReplayState();
     setBalls([]);
     setLeaderboard([]);
+    setChatMessages([]);
     setMyPredictions([]);
     setInningsSummaries([]);
     setLoading(true);
@@ -1004,6 +1019,34 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     [isMockMode]
   );
 
+  const sendChat = useCallback(
+    async (text: string, authToken: string | null): Promise<ChatMessage> => {
+      if (!matchId) throw new ApiClientError(400, "Select a match first");
+      if (isMockMode) {
+        const msg: ChatMessage = {
+          id: nextMockChatIdRef.current++,
+          matchId,
+          userId: "local-user",
+          userName: "You",
+          text,
+          createdAt: new Date().toISOString(),
+        };
+        setChatMessages((prev) => [...prev, msg].slice(-100));
+        return msg;
+      }
+      if (!authToken) {
+        throw new ApiClientError(401, "Sign in to chat");
+      }
+      const res = await api.sendChat(matchId, text, authToken);
+      const saved = res.message;
+      setChatMessages((prev) =>
+        prev.some((m) => m.id === saved.id) ? prev : [...prev, saved].slice(-100)
+      );
+      return saved;
+    },
+    [matchId, isMockMode]
+  );
+
   return {
     matches,
     adminMatches,
@@ -1012,6 +1055,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     balls,
     overStats,
     leaderboard,
+    chatMessages,
     myPredictions,
     inningsSummaries,
     connectionState,
@@ -1023,6 +1067,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     error,
     retry: bootstrap,
     submitPrediction,
+    sendChat,
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,
