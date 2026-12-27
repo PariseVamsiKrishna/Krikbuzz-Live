@@ -113,6 +113,11 @@ class AiAndInningsSummaryContractTest {
                 Map.of("question", "What is the weather at the stadium?")).body()).get("answer").asText();
         assertEquals(AskMatchService.REFUSAL, weatherAns);
 
+        // Winner question before match completion must refuse (never guess a winner)
+        String preWinnerAns = objectMapper.readTree(post("/api/matches/" + matchId + "/ask", fanToken,
+                Map.of("question", "Who won the match?")).body()).get("answer").asText();
+        assertEquals(AskMatchService.REFUSAL, preWinnerAns);
+
         // G2: Async innings summary persists 3 highlights and surfaces via GET /api/matches
         long deadline = System.currentTimeMillis() + 5000;
         JsonNode summaries = null;

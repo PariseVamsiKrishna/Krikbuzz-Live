@@ -119,7 +119,7 @@ public class ModerationService {
             }
         } catch (Exception e) {
             // Fail open on LLM timeout/429 so live fan chat stays usable after passing local filter
-            log.debug("LLM moderation unavailable, failing open after local filter: {}", e.getMessage());
+            log.warn("LLM moderation unavailable (model={}), failing open after local filter: {}", model, e.getMessage());
         }
         return new Result(true, "ok");
     }

@@ -199,6 +199,10 @@ public class AskMatchService {
             }
         }
 
+        if (q.contains("who won") || q.contains("winner") || q.contains("result")) {
+            return stats.result() != null ? stats.result() + "." : REFUSAL;
+        }
+
         if (q.contains("venue") || q.contains("where") || q.contains("toss") || q.contains("squad")) {
             List<String> parts = new ArrayList<>();
             if (stats.venue() != null) parts.add("Venue: " + stats.venue());

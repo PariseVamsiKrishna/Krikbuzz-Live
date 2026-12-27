@@ -52,6 +52,7 @@ public class LlmClient {
         factory.setConnectTimeout(Duration.ofMillis(timeoutMs));
         factory.setReadTimeout(Duration.ofMillis(timeoutMs));
         this.restClient = RestClient.builder().requestFactory(factory).build();
+        log.info("LLM client initialized: provider={}, model={}, configured={}", prov, this.model, !this.apiKey.isEmpty());
     }
 
     public boolean isConfigured() {
@@ -87,7 +88,7 @@ public class LlmClient {
                 }
             }
         } catch (Exception e) {
-            log.debug("LLM call failed (falling back deterministically): {}", e.getMessage());
+            log.warn("LLM call failed (provider={}, model={}, falling back deterministically): {}", endpoint, model, e.getMessage());
         }
         return Optional.empty();
     }

@@ -83,7 +83,7 @@ public class BallCommentaryService {
             return model.trim();
         }
         return switch (provider) {
-            case "gemini" -> "gemini-2.0-flash";
+            case "gemini" -> "gemini-3.5-flash-lite";
             case "openai" -> "gpt-4o-mini";
             default -> "llama-3.1-8b-instant";
         };
@@ -156,7 +156,7 @@ public class BallCommentaryService {
                     }
                 }
             } catch (Exception e) {
-                log.debug("AI commentary fallback for {}:{} ({})", ball.getMatchId(), ball.getSeq(), e.getMessage());
+                log.warn("AI commentary fallback for {}:{} (model={}, err={})", ball.getMatchId(), ball.getSeq(), model, e.getMessage());
             }
         }
         return fallbackTemplate(ball);
