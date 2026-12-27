@@ -24,6 +24,7 @@ interface MobileNavProps {
   onSelectView: (view: NavView) => void;
   onOpenSearch?: () => void;
   isAdmin?: boolean;
+  isCompleted?: boolean;
 }
 
 const PRIMARY_ITEMS: Array<{ id: NavView; label: string; icon: typeof Home }> = [
@@ -34,8 +35,18 @@ const PRIMARY_ITEMS: Array<{ id: NavView; label: string; icon: typeof Home }> = 
   { id: "chat", label: "Chat", icon: MessageSquare },
 ];
 
-export function MobileNav({ activeView, onSelectView, onOpenSearch, isAdmin = false }: MobileNavProps) {
+export function MobileNav({
+  activeView,
+  onSelectView,
+  onOpenSearch,
+  isAdmin = false,
+  isCompleted = false,
+}: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+
+  const primaryItems = isCompleted
+    ? PRIMARY_ITEMS.filter((item) => item.id !== "chat")
+    : PRIMARY_ITEMS;
 
   const moreItems: Array<{ id: NavView; label: string; icon: typeof Home }> = [
     { id: "highlights", label: "Highlights", icon: Award },
@@ -53,7 +64,7 @@ export function MobileNav({ activeView, onSelectView, onOpenSearch, isAdmin = fa
         aria-label="Mobile navigation"
         className="fixed bottom-3 left-3 right-3 z-40 flex items-center justify-around rounded-2xl border border-white/15 bg-zinc-950/80 px-1.5 py-1.5 backdrop-blur-2xl shadow-[0_16px_40px_rgba(0,0,0,0.75)] md:hidden"
       >
-        {PRIMARY_ITEMS.map((item) => {
+        {primaryItems.map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
           return (

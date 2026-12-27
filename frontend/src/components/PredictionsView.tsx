@@ -12,6 +12,7 @@ interface PredictionsViewProps {
   match: MatchData | null;
   myPredictions: Prediction[];
   leaderboard: LeaderboardEntry[];
+  leaderboardLoading?: boolean;
   user: User | null;
   isMockMode: boolean;
   token: string | null;
@@ -36,6 +37,7 @@ export function PredictionsView({
   match,
   myPredictions,
   leaderboard,
+  leaderboardLoading = false,
   user,
   isMockMode,
   token,
@@ -237,7 +239,9 @@ export function PredictionsView({
           <span className="text-[11px] text-zinc-500">Auto-updates per over</span>
         </div>
 
-        {leaderboard.length === 0 ? (
+        {leaderboardLoading && leaderboard.length === 0 ? (
+          <p className="p-8 text-center text-xs text-zinc-400">Loading leaderboard...</p>
+        ) : leaderboard.length === 0 ? (
           <p className="p-8 text-center text-xs text-zinc-500">
             No scored predictions yet. Be the first on the board!
           </p>

@@ -33,6 +33,7 @@ interface SidebarProps {
   user: User | null;
   isAdmin?: boolean;
   isLive?: boolean;
+  isCompleted?: boolean;
   hasMatch?: boolean;
   onOpenAuth: () => void;
   onOpenSearch: () => void;
@@ -58,6 +59,7 @@ export function Sidebar({
   user,
   isAdmin = false,
   isLive = true,
+  isCompleted = false,
   hasMatch = true,
   onOpenAuth,
   onOpenSearch,
@@ -84,7 +86,7 @@ export function Sidebar({
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "highlights", label: "Highlights", icon: Award },
     { id: "leaderboard", label: "Leaderboard", icon: Trophy },
-    { id: "chat", label: "Fan Chat", icon: MessageSquare },
+    ...(!(hasMatch && isCompleted) ? [{ id: "chat" as NavView, label: "Fan Chat", icon: MessageSquare }] : []),
     { id: "team", label: "Team", icon: Users },
   ];
 

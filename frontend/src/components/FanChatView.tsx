@@ -15,6 +15,7 @@ interface FanChatViewProps {
   user: User | null;
   token: string | null;
   isMockMode: boolean;
+  isCompleted?: boolean;
   onSendMessage: (text: string, token: string | null) => Promise<ChatMessage>;
   onRequireAuth: () => void;
 }
@@ -31,6 +32,7 @@ export function FanChatView({
   user,
   token,
   isMockMode,
+  isCompleted = false,
   onSendMessage,
   onRequireAuth,
 }: FanChatViewProps) {
@@ -146,6 +148,18 @@ export function FanChatView({
 
   const trimmedLen = text.trim().length;
   const canSend = Boolean(matchId) && trimmedLen > 0 && text.length <= MAX_LENGTH && !sending && cooldownSec === 0;
+
+  if (isCompleted) {
+    return (
+      <div className="glass-card flex min-h-[280px] flex-col items-center justify-center rounded-[24px] p-8 text-center">
+        <MessageSquare className="mb-3 h-7 w-7 text-zinc-500" />
+        <h2 className="text-sm font-semibold text-white">Fan chat closed</h2>
+        <p className="mt-1 max-w-xs text-xs text-zinc-400">
+          This match is completed. Fan chat is only available for live and upcoming matches.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="glass-card flex h-[calc(100vh-190px)] min-h-[460px] flex-col overflow-hidden rounded-[24px]">

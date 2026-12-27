@@ -66,6 +66,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const [catchUpBehind, setCatchUpBehind] = useState<number>(0);
   const [nextReplayInSec, setNextReplayInSec] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(0);
@@ -89,6 +90,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const matchRef = useRef<MatchData | null>(null);
   const scorecardRef = useRef<Scorecard | null>(null);
   const requestIdRef = useRef<number>(0);
+  const leaderboardLoadedForRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(token ?? null);
   const retryAttemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
@@ -733,16 +735,9 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     }
 
     try {
-      const [matchRes, lbRes, chatRes] = await Promise.allSettled([
-        api.getMatches(),
-        api.getLeaderboard(matchId),
-        api.getChat(matchId),
-      ]);
-      if (matchRes.status !== "fulfilled") {
-        throw matchRes.reason;
-      }
+      const matchRes = await api.getMatches();
       if (isStale()) return;
-      const allMatches = matchRes.value.matches || [];
+      const allMatches = matchRes.matches || [];
       setMatches(allMatches);
       const found = allMatches.find((m) => m.id === matchId);
       if (!found) {
@@ -758,17 +753,29 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         setLoading(false);
         return;
       }
+      const isCompleted = (found.status || "").toUpperCase() === "COMPLETED";
       matchRef.current = found;
       scorecardRef.current = found.scorecard;
       setMatch(found);
       setScorecard(found.scorecard);
       setInningsSummaries(found.inningsSummaries || []);
       persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
-      setLeaderboard(lbRes.status === "fulfilled" ? lbRes.value.leaderboard || [] : []);
-      setChatMessages(chatRes.status === "fulfilled" ? chatRes.value.messages || [] : []);
       setIsMockMode(false);
       setLoading(false);
       connectLiveWs(reqId);
+      // Skip chat history on completed matches; leaderboard loads lazily when its tab opens
+      if (isCompleted) {
+        setChatMessages([]);
+      } else {
+        api
+          .getChat(matchId)
+          .then((res) => {
+            if (!isStale()) setChatMessages(res.messages || []);
+          })
+          .catch(() => {
+            if (!isStale()) setChatMessages([]);
+          });
+      }
     } catch {
       if (isStale()) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -793,6 +800,8 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     matchRef.current = null;
     scorecardRef.current = null;
     resetReplayState();
+    leaderboardLoadedForRef.current = null;
+    setLeaderboardLoading(false);
     setBalls([]);
     setLeaderboard([]);
     setChatMessages([]);
@@ -888,6 +897,29 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     [isMockMode, syncMockMatches]
   );
 
+  const refreshLeaderboard = useCallback(async () => {
+    if (!matchId || isMockMode) return;
+    if (leaderboardLoadedForRef.current === matchId) return;
+    const reqId = requestIdRef.current;
+    const targetMatchId = matchId;
+    leaderboardLoadedForRef.current = targetMatchId;
+    setLeaderboardLoading(true);
+    try {
+      const res = await api.getLeaderboard(targetMatchId);
+      if (unmountedRef.current || requestIdRef.current !== reqId) return;
+      setLeaderboard(res.leaderboard || []);
+    } catch {
+      if (unmountedRef.current || requestIdRef.current !== reqId) return;
+      if (leaderboardLoadedForRef.current === targetMatchId) {
+        leaderboardLoadedForRef.current = null;
+      }
+    } finally {
+      if (!unmountedRef.current && requestIdRef.current === reqId) {
+        setLeaderboardLoading(false);
+      }
+    }
+  }, [isMockMode, matchId]);
+
   const refreshMyPredictions = useCallback(
     async (token: string | null) => {
       if (!matchId) {
@@ -898,7 +930,12 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         setMyPredictions([...(mockStateRef.current?.predictions || [])].reverse());
         return;
       }
-      if (!token) {
+      if (
+        !token ||
+        !matchRef.current ||
+        matchRef.current.id !== matchId ||
+        (matchRef.current.status || "").toUpperCase() === "COMPLETED"
+      ) {
         setMyPredictions([]);
         return;
       }
@@ -1189,10 +1226,12 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     nextReplayInSec,
     skipToLive,
     loading,
+    leaderboardLoading,
     error,
     retry: bootstrap,
     submitPrediction,
     sendChat,
+    refreshLeaderboard,
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,

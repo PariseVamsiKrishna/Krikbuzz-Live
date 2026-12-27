@@ -250,10 +250,12 @@ function AuthenticatedMatchCentre({
     nextReplayInSec,
     skipToLive,
     loading,
+    leaderboardLoading,
     error,
     retry,
     submitPrediction,
     sendChat,
+    refreshLeaderboard,
     refreshMyPredictions,
     refreshAdminMatches,
     fetchCategoryPage,
@@ -269,10 +271,6 @@ function AuthenticatedMatchCentre({
     token,
     onWicket: handleWicket,
   });
-
-  useEffect(() => {
-    refreshMyPredictions(token);
-  }, [token, refreshMyPredictions, match?.currentOver, match?.currentInnings, match?.status, leaderboard]);
 
   useEffect(() => {
     if (activeView === "admin" && user.role === "admin") {
@@ -367,6 +365,28 @@ function AuthenticatedMatchCentre({
   const isMatchLive = matchStatusUpper === "LIVE";
   const isMatchCompleted = matchStatusUpper === "COMPLETED";
   const isMatchUpcoming = matchStatusUpper === "UPCOMING";
+
+  const loadedMatchId = match?.id;
+
+  useEffect(() => {
+    if (!loadedMatchId || loadedMatchId !== selectedMatchId || isMatchCompleted) return;
+    refreshMyPredictions(token);
+  }, [
+    token,
+    refreshMyPredictions,
+    loadedMatchId,
+    match?.currentOver,
+    match?.currentInnings,
+    match?.status,
+    selectedMatchId,
+    isMatchCompleted,
+    leaderboard,
+  ]);
+
+  useEffect(() => {
+    if (activeView !== "leaderboard" || !selectedMatchId || loadedMatchId !== selectedMatchId) return;
+    refreshLeaderboard();
+  }, [activeView, selectedMatchId, loadedMatchId, refreshLeaderboard]);
 
   const loadBoardPage = useCallback(
     async (category: MatchCategory, page: number) => {
@@ -594,6 +614,7 @@ function AuthenticatedMatchCentre({
           user={user}
           isAdmin={user.role === "admin"}
           isLive={isMatchLive}
+          isCompleted={isMatchCompleted}
           hasMatch={Boolean(selectedMatchId)}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
@@ -915,6 +936,7 @@ function AuthenticatedMatchCentre({
                   match={match}
                   myPredictions={myPredictions}
                   leaderboard={leaderboard}
+                  leaderboardLoading={leaderboardLoading}
                   user={user}
                   isMockMode={isMockMode}
                   token={token}
@@ -930,6 +952,7 @@ function AuthenticatedMatchCentre({
                   user={user}
                   token={token}
                   isMockMode={isMockMode}
+                  isCompleted={isMatchCompleted}
                   onSendMessage={sendChat}
                   onRequireAuth={() => setAuthOpen(true)}
                 />
@@ -980,6 +1003,7 @@ function AuthenticatedMatchCentre({
         onSelectView={handleSelectView}
         onOpenSearch={() => setSearchOpen(true)}
         isAdmin={user.role === "admin"}
+        isCompleted={isMatchCompleted}
       />
 
       <AnimatePresence>
@@ -1072,16 +1096,18 @@ function AuthenticatedMatchCentre({
                 >
                   Leaderboard
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("chat");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Fan Chat
-                </button>
+                {!isMatchCompleted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("chat");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Fan Chat
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
