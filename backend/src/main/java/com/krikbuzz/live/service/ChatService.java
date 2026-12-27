@@ -2,6 +2,7 @@ package com.krikbuzz.live.service;
 
 import com.krikbuzz.live.dto.ChatMessageDto;
 import com.krikbuzz.live.entity.ChatMessage;
+import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.event.ChatMessageSentEvent;
 import com.krikbuzz.live.exception.AppException;
 import com.krikbuzz.live.repository.ChatMessageRepository;
@@ -84,8 +85,10 @@ public class ChatService {
         if (text.isEmpty() || text.length() > MAX_LENGTH) {
             throw new AppException(HttpStatus.BAD_REQUEST, "Message must be between 1 and 300 characters");
         }
-        if (!matchRepository.existsById(matchId)) {
-            throw new AppException(HttpStatus.NOT_FOUND, "Match not found");
+        Match match = matchRepository.findById(matchId)
+                .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Match not found"));
+        if ("COMPLETED".equalsIgnoreCase(match.getStatus())) {
+            throw new AppException(HttpStatus.CONFLICT, "Chat is closed for completed matches");
         }
 
         RateLimitService.RateLimitResult rate = rateLimitService.checkChatLimit(matchId, principal.userId());

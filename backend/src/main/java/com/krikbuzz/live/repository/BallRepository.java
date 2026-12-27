@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,6 +23,11 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
     Optional<Ball> findByMatchIdAndSeq(String matchId, int seq);
 
     List<Ball> findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(String matchId, int matchCycle, short innings);
+
+    @Query("SELECT b FROM Ball b WHERE b.matchId IN :matchIds " +
+            "AND b.matchCycle = (SELECT m.matchCycle FROM Match m WHERE m.id = b.matchId) " +
+            "ORDER BY b.matchId ASC, b.seq ASC")
+    List<Ball> findCurrentCycleBallsByMatchIds(@Param("matchIds") Collection<String> matchIds);
 
     @Query("SELECT COALESCE(SUM(b.runsBatter + b.runsExtras), 0) FROM Ball b " +
             "WHERE b.matchId = :matchId AND b.matchCycle = :cycle AND b.innings = :innings")

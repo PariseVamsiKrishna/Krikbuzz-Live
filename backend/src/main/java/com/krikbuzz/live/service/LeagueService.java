@@ -148,10 +148,8 @@ public class LeagueService {
             ));
         }
 
-        List<MatchDto> matches = matchRepository.findByLeagueIdOrderByScheduledAtAscUpdatedAtDesc(leagueId)
-                .stream()
-                .map(matchService::toMatchDto)
-                .toList();
+        List<MatchDto> matches = matchService.toMatchDtos(
+                matchRepository.findByLeagueIdOrderByScheduledAtAscUpdatedAtDesc(leagueId));
 
         return new LeagueDetailDto(toDto(league), ranked, matches);
     }

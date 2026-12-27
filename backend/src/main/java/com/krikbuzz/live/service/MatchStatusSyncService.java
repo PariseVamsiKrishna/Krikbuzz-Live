@@ -145,11 +145,11 @@ public class MatchStatusSyncService {
                 ? Map.of()
                 : matchRepository.findAllById(ids).stream()
                         .collect(Collectors.toMap(Match::getId, Function.identity()));
-        List<MatchDto> matches = ids.stream()
+        List<Match> orderedMatches = ids.stream()
                 .map(byId::get)
                 .filter(Objects::nonNull)
-                .map(matchService::toMatchDto)
                 .toList();
+        List<MatchDto> matches = matchService.toMatchDtos(orderedMatches);
 
         Map<String, Long> counts = new LinkedHashMap<>();
         counts.put("live", liveRepo.count());

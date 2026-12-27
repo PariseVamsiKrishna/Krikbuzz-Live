@@ -190,4 +190,25 @@ class PredictionsAndChatContractTest {
         assertEquals("Shot #4", msgs.get(3).get("text").asText());
         assertEquals("Kiran", msgs.get(0).get("userName").asText());
     }
+
+    @Test
+    void chatRejectsCompletedMatchesWithConflict() throws Exception {
+        String adminToken = loginAdmin();
+        String fanToken = signup("chat-done-" + UUID.randomUUID() + "@test.com", "Meera");
+        String matchId = createLiveMatch(adminToken);
+
+        HttpRequest patchReq = HttpRequest.newBuilder(
+                        URI.create("http://localhost:" + port + "/api/admin/matches/" + matchId))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + adminToken)
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(
+                        objectMapper.writeValueAsString(Map.of("status", "COMPLETED"))))
+                .build();
+        HttpResponse<String> patchRes = httpClient.send(patchReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, patchRes.statusCode(), patchRes.body());
+
+        HttpResponse<String> chatRes = post("/api/matches/" + matchId + "/chat", fanToken,
+                Map.of("text", "GG!"));
+        assertEquals(409, chatRes.statusCode(), chatRes.body());
+    }
 }

@@ -49,13 +49,13 @@ public class MatchService {
 
     @Transactional(readOnly = true)
     public List<MatchDto> getAllMatches() {
-        return matchRepository.findAll().stream().map(this::toMatchDto).toList();
+        return toMatchDtos(matchRepository.findAll());
     }
 
     @Transactional(readOnly = true)
     public List<MatchDto> getMatchesByStatuses(List<String> statuses) {
         List<String> normalized = statuses.stream().map(s -> s.toUpperCase(Locale.ROOT)).toList();
-        return matchRepository.findByStatuses(normalized).stream().map(this::toMatchDto).toList();
+        return toMatchDtos(matchRepository.findByStatuses(normalized));
     }
 
     @Transactional(readOnly = true)
@@ -122,7 +122,7 @@ public class MatchService {
                 match.getOversPerInnings(),
                 match.getCurrentInnings(),
                 cycle,
-                computeResult(match, cycle),
+                computeResult(match, inn1Total, inn2Balls),
                 inningsStats,
                 allHighlights,
                 highlightService.categorize(allHighlights)
@@ -163,11 +163,51 @@ public class MatchService {
         return new InningsFullStatsDto(sc, extras, fours, sixes, dotBalls, overs, highlights);
     }
 
+    /** Batch-loads balls and innings summaries for all matches in 2 queries (avoids N+1 over remote Postgres). */
+    public List<MatchDto> toMatchDtos(List<Match> matches) {
+        if (matches.isEmpty()) return List.of();
+        List<String> ids = matches.stream().map(Match::getId).toList();
+        Map<String, List<Ball>> inn1ByMatch = new HashMap<>();
+        Map<String, List<Ball>> inn2ByMatch = new HashMap<>();
+        for (Ball b : ballRepository.findCurrentCycleBallsByMatchIds(ids)) {
+            if (b.getInnings() == 1) {
+                inn1ByMatch.computeIfAbsent(b.getMatchId(), k -> new ArrayList<>()).add(b);
+            } else if (b.getInnings() == 2) {
+                inn2ByMatch.computeIfAbsent(b.getMatchId(), k -> new ArrayList<>()).add(b);
+            }
+        }
+        Map<String, List<InningsSummary>> summariesByMatch = new HashMap<>();
+        for (InningsSummary s : inningsSummaryRepository.findCurrentCycleSummariesByMatchIds(ids)) {
+            summariesByMatch.computeIfAbsent(s.getMatchId(), k -> new ArrayList<>()).add(s);
+        }
+        List<MatchDto> out = new ArrayList<>(matches.size());
+        for (Match match : matches) {
+            String id = match.getId();
+            out.add(toMatchDto(
+                    match,
+                    inn1ByMatch.getOrDefault(id, List.of()),
+                    inn2ByMatch.getOrDefault(id, List.of()),
+                    summariesByMatch.getOrDefault(id, List.of())
+            ));
+        }
+        return out;
+    }
+
     public MatchDto toMatchDto(Match match) {
-        int cycle = match.getMatchCycle();
+        return toMatchDtos(List.of(match)).get(0);
+    }
+
+    private MatchDto toMatchDto(
+            Match match,
+            List<Ball> inn1Balls,
+            List<Ball> inn2Balls,
+            List<InningsSummary> summaryRows
+    ) {
         short innings = match.getCurrentInnings();
-        List<Ball> inningsBalls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(match.getId(), cycle, innings);
-        Integer target = innings == 2 ? ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1) + 1 : null;
+        List<Ball> inningsBalls = innings == 2 ? inn2Balls : inn1Balls;
+        int inn1Runs = 0;
+        for (Ball b : inn1Balls) inn1Runs += b.getTotalRuns();
+        Integer target = innings == 2 ? inn1Runs + 1 : null;
         ScorecardDto sc = scorecardCalculator.calculateScorecard(match, inningsBalls, innings, target);
         return new MatchDto(
                 match.getId(),
@@ -190,23 +230,21 @@ public class MatchService {
                 match.getTossInfo(),
                 match.getVenue(),
                 sc,
-                loadInningsSummaries(match.getId(), cycle),
+                formatInningsSummaries(summaryRows),
                 new BallScorecardSnapshot(sc.runs(), sc.wickets(), sc.overs(), sc.runRate()),
-                computeResult(match, cycle),
+                computeResult(match, inn1Runs, inn2Balls),
                 match.getLeagueId(),
                 match.getResultType()
         );
     }
 
-    private String computeResult(Match match, int cycle) {
+    private String computeResult(Match match, int inn1Runs, List<Ball> inn2Balls) {
         if (!"COMPLETED".equalsIgnoreCase(match.getStatus())) return null;
         if ("DRAW".equalsIgnoreCase(match.getResultType())) return "Match drawn";
         if ("NR".equalsIgnoreCase(match.getResultType())) return "No result";
         if ("TIE".equalsIgnoreCase(match.getResultType())) return "Match tied";
         String team1 = match.resolveBattingTeam(1);
         String team2 = match.resolveBattingTeam(2);
-        int inn1Runs = ballRepository.sumInningsRuns(match.getId(), cycle, (short) 1);
-        List<Ball> inn2Balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(match.getId(), cycle, (short) 2);
         if (inn2Balls.isEmpty()) {
             return inn1Runs > 0 ? team1 + " posted " + inn1Runs + " runs (Match ended)" : "Match completed";
         }
@@ -227,9 +265,7 @@ public class MatchService {
         return "Match tied";
     }
 
-    private List<Object> loadInningsSummaries(String matchId, int cycle) {
-        List<InningsSummary> rows = inningsSummaryRepository
-                .findByMatchIdAndMatchCycleOrderByInningsAsc(matchId, cycle);
+    private List<Object> formatInningsSummaries(List<InningsSummary> rows) {
         if (rows.isEmpty()) return List.of();
         List<Object> out = new ArrayList<>(rows.size());
         for (InningsSummary row : rows) {
