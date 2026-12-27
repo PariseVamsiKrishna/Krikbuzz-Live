@@ -2,7 +2,7 @@
 
 Real-time cricket match centre with AI commentary, over predictions, moderated fan chat, and grounded match Q&A.
 
-**Live app:** https://krikbuzz-live-gules.vercel.app  |  **API:** https://krikbuzz-live-mn7x.onrender.com  |  **Demo match id:** `demo`
+**Live app:** https://krikbuzz-live-gules.vercel.app  |  **API:** https://krikbuzz-live-mn7x.onrender.com  |  **Demo match id:** `demo`  |  **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 > **Test Admin Credentials (for evaluation):**
 > - **Email:** `admin@krikbuzz.com`
@@ -17,6 +17,22 @@ Real-time cricket match centre with AI commentary, over predictions, moderated f
 - **AI features:** Non-blocking 1-line commentary per ball (`@Async` `AFTER_COMMIT`, skipped when 0 viewers are connected), grounded "Ask the match" Q&A, and 3-highlight AI innings summaries at the end of each innings (G2).
 - **Leagues & Admin Studio:** T20 / ODI / WTC points tables with SVG country flags, 1-year expired-league cleanup, match creator (custom `1–500` overs), toss flow, 1-tap live scorer, commentary desk, and **4. Demo Simulator** tab (`Simulate 1 Ball`, `Pause/Resume Auto`, `End/Reopen`).
 - **Status-aware UI & bonuses:** Tailored tabs per status (`UPCOMING`: Team & Ask AI; `LIVE`: all tabs; `COMPLETED`: hides Fan Chat and lazy-loads Leaderboard), PWA offline scorecard (`manifest.json`, `sw.js`, `localStorage` cache), foreground wicket notifications, and Voice "Ask the match" (`SpeechRecognition`).
+
+## Feature status
+| Requirement | Status | Notes |
+|---|---|---|
+| **M1** Auth & roles (`fan` / `admin`) | Done | Stateless HS512 JWT, BCrypt, server-side `401` / `403`, fail-closed `JWT_SECRET` |
+| **M2** Live feed & scoreboard | Done | Monotonic `seq`, legal-ball overs, bye/leg-bye excluded from bowler runs, full both-innings stats/scorecard |
+| **M3** Realtime WS & zero-gap replay | Done | Raw `TextWebSocketHandler`, Buffer-Replay-Switch, `50/50` cold open, `40–109 ms` spread, `5/5` exact replay |
+| **M4** Predictions & leaderboard | Done | Locked `409`, dup `409`, `+10` / `+3` scoring, live WS `leaderboard_update`, lazy-loaded on completed matches |
+| **M5** Fan chat, rate limit & AI moderation | Done | Realtime WS, `5/10 s` sliding window (`429` + `Retry-After`), regex + Gemini moderation (`422`), closed `409` on completed matches |
+| **M6** AI commentary & "Ask the match" | Done | Non-blocking `@Async` 1-line commentary, DB-grounded Q&A with pre-computed `topScorer` / `bestBowler` & strict refusals |
+| **M7** Product quality & accessibility | Done | Responsive mobile-first Obsidian UI, status-aware tabs, loading/empty/error states, keyboard & `aria-live` basics |
+| **G1** Redis Pub/Sub multi-instance scaling | Implemented (off on single instance) | `RedisRealtimeEventBus`, `RedisEventSubscriber`, and Redis simulator lock ready behind `REDIS_ENABLED=true` |
+| **G2** AI innings summary (3 highlights) | Done | Persisted in `innings_summaries`, broadcast over WS after each innings, rendered in Live & Highlights |
+| **Bonus** Wicket notifications | Partial | Foreground browser `Notification` API (no background VAPID Web Push when tab is closed) |
+| **Bonus** PWA offline scorecard | Done | `manifest.json`, `icon.svg`, `sw.js`, and `localStorage` scorecard/balls cache |
+| **Bonus** Voice "Ask the match" | Done | Browser `SpeechRecognition` / `webkitSpeechRecognition` mic input in `AskAiView` |
 
 ## Tech stack
 | Layer | Tools |
@@ -56,14 +72,16 @@ AI commentary (`BallCommentaryService`) and innings summaries (`InningsSummarySe
 3. Add PgBouncer / read replicas and cache `GET /api/matches` + `/stats` briefly at a CDN/Redis layer.
 4. Decouple chat moderation/LLM work behind a queue and shard matches onto dedicated WebSocket hubs at extreme single-match concurrency.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system and sequence diagrams, full `V1`–`V8` data model, and engineering trade-offs.
+
 ## Run locally
-Needs Java 21, Node 18+, and PostgreSQL (Redis is optional; leave `REDIS_ENABLED=false` locally).
+Needs Java 21, Node 18+, and PostgreSQL (Redis is optional; leave `REDIS_ENABLED=false` locally). Copy the example env files first: [`backend/.env.example`](backend/.env.example) and [`frontend/.env.example`](frontend/.env.example).
 
 ```bash
-# Backend: export the required environment variables below first
+# Backend: set variables from backend/.env.example first
 cd backend && ./mvnw spring-boot:run
 
-# Frontend
+# Frontend: copy frontend/.env.example -> frontend/.env.local
 cd frontend && npm install && npm run dev
 ```
 
@@ -128,6 +146,18 @@ cd load-test && npm install && WS_URL=wss://krikbuzz-live-mn7x.onrender.com/ws?m
   - **`40–109 ms`** fan-out spread across all 19 deliveries (well under the `1,000 ms` target).
   - **`5/5`** dropped clients replayed missed deliveries in strict order with zero gaps or duplicates.
   - Verified live Gemini commentary (`50/50`), both 3-highlight G2 innings summaries (`45/45`), Layer 2 harassment moderation (`422`), obfuscated profanity (`422`), rate limit (`429` + `Retry-After`), predictions (`+10`/`+3`, live `leaderboard_update`), completed-match guards (`409`), Ask AI (`topScorer`, `bestBowler`, `whoWon`, out-of-scope refusal), `450`-over match creation (`501` → `400`), and WTC 4-team standings (`Win`/`Loss`/`Draw`).
+
+## AI usage log
+### Runtime AI (inside the app)
+- **Provider & model:** Google Gemini (`gemini-3.5-flash-lite` via OpenAI-compatible endpoint; configurable for `groq` / `openai`).
+- **Live ball commentary:** `@Async` `AFTER_COMMIT` on a single delivery JSON; skipped when no WS viewer is connected to conserve quota; never overwrites manual admin commentary.
+- **Innings summaries (G2):** Generates 3 highlights at innings end, persisted in `innings_summaries` and broadcast live.
+- **Ask the match:** Uses server-side `MatchFactsSnapshot` (ignores client `matchContext`), pre-computed `topScorer` / `bestBowler`, `temperature = 0.0`, `<question>` injection fence, and out-of-scope short-circuiting.
+- **Chat moderation (Layer 2):** Runs only after the local regex filter passes; returns JSON `{ allowed, reason }` (`422` when blocked), fails open on LLM timeout/429.
+
+### AI-assisted development
+- **Tool:** Google Antigravity coding assistant (Gemini) used for iterative architecture design, Milestone 2–4 & Admin Studio implementation, Flyway migrations (`V1`–`V8`), code review/bug audits (including N+1 batch loading, replay cache, moderation obfuscation, and `gemini-2.0-flash` retirement fix), automated test authoring, and live 50-client verification scripts.
+- **Verification:** All generated code was verified with `./mvnw test` (`37/37`), `tsc`/`eslint`/`next build`, and live end-to-end API/WebSocket tests against Render + Supabase before pushing.
 
 ## Known limitations
 - **Render free-tier cold starts:** Backend sleeps when idle (~2–3 min wake-up on the first request after inactivity).
