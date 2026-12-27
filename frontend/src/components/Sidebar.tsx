@@ -18,7 +18,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
-import { FeedFilter, NavView, User } from "@/types/krikbuzz";
+import { FeedFilter, isViewAllowedForMatchStatus, NavView, User } from "@/types/krikbuzz";
 
 interface SidebarProps {
   activeView: NavView;
@@ -33,7 +33,7 @@ interface SidebarProps {
   user: User | null;
   isAdmin?: boolean;
   isLive?: boolean;
-  isCompleted?: boolean;
+  matchStatus?: string | null;
   hasMatch?: boolean;
   onOpenAuth: () => void;
   onOpenSearch: () => void;
@@ -59,7 +59,7 @@ export function Sidebar({
   user,
   isAdmin = false,
   isLive = true,
-  isCompleted = false,
+  matchStatus = null,
   hasMatch = true,
   onOpenAuth,
   onOpenSearch,
@@ -67,7 +67,7 @@ export function Sidebar({
   const [feedOpen, setFeedOpen] = useState(true);
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
 
-  const primaryItems: Array<{
+  const allPrimaryItems: Array<{
     id: NavView;
     label: string;
     icon: typeof Home;
@@ -86,9 +86,14 @@ export function Sidebar({
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "highlights", label: "Highlights", icon: Award },
     { id: "leaderboard", label: "Leaderboard", icon: Trophy },
-    ...(!(hasMatch && isCompleted) ? [{ id: "chat" as NavView, label: "Fan Chat", icon: MessageSquare }] : []),
+    { id: "chat", label: "Fan Chat", icon: MessageSquare },
     { id: "team", label: "Team", icon: Users },
   ];
+  const primaryItems = hasMatch
+    ? allPrimaryItems.filter((item) => isViewAllowedForMatchStatus(item.id, matchStatus))
+    : allPrimaryItems;
+  const showProgress =
+    hasMatch && ((matchStatus || "").toUpperCase() === "LIVE" || (matchStatus || "").toUpperCase() === "COMPLETED");
 
   const aiItems: Array<{
     id: NavView;
@@ -355,7 +360,7 @@ export function Sidebar({
       {/* Footer: Match Progress + User Profile */}
       <div className="mt-4 space-y-2.5">
         <AnimatePresence initial={false}>
-          {!collapsed && (
+          {!collapsed && showProgress && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}

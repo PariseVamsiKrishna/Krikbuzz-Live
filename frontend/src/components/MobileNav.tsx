@@ -17,14 +17,14 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { NavView } from "@/types/krikbuzz";
+import { isViewAllowedForMatchStatus, NavView } from "@/types/krikbuzz";
 
 interface MobileNavProps {
   activeView: NavView;
   onSelectView: (view: NavView) => void;
   onOpenSearch?: () => void;
   isAdmin?: boolean;
-  isCompleted?: boolean;
+  matchStatus?: string | null;
 }
 
 const PRIMARY_ITEMS: Array<{ id: NavView; label: string; icon: typeof Home }> = [
@@ -40,21 +40,28 @@ export function MobileNav({
   onSelectView,
   onOpenSearch,
   isAdmin = false,
-  isCompleted = false,
+  matchStatus = null,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const primaryItems = isCompleted
-    ? PRIMARY_ITEMS.filter((item) => item.id !== "chat")
-    : PRIMARY_ITEMS;
-
-  const moreItems: Array<{ id: NavView; label: string; icon: typeof Home }> = [
+  const allMoreItems: Array<{ id: NavView; label: string; icon: typeof Home }> = [
     { id: "highlights", label: "Highlights", icon: Award },
     { id: "leaderboard", label: "Leaderboard", icon: Trophy },
     { id: "team", label: "Team", icon: Users },
     { id: "ask", label: "Ask AI", icon: Sparkles },
     ...(isAdmin ? [{ id: "admin" as NavView, label: "Admin Studio", icon: Radio }] : []),
   ];
+
+  const allowedPrimary = PRIMARY_ITEMS.filter((item) =>
+    isViewAllowedForMatchStatus(item.id, matchStatus)
+  );
+  const allowedMore = allMoreItems.filter((item) =>
+    isViewAllowedForMatchStatus(item.id, matchStatus)
+  );
+  const combined = [...allowedPrimary, ...allowedMore];
+  const inlineOnly = combined.length <= 5;
+  const primaryItems = inlineOnly ? combined : allowedPrimary;
+  const moreItems = inlineOnly ? [] : allowedMore;
 
   const moreActive = moreItems.some((item) => item.id === activeView);
 
@@ -85,20 +92,22 @@ export function MobileNav({
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setMoreOpen((o) => !o)}
-          aria-expanded={moreOpen}
-          aria-label="More views"
-          className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-semibold transition ${
-            moreActive || moreOpen
-              ? "bg-white text-zinc-950 shadow-[0_4px_16px_rgba(255,255,255,0.22)]"
-              : "text-zinc-400"
-          }`}
-        >
-          <MoreHorizontal className="h-4 w-4" strokeWidth={moreActive || moreOpen ? 2.3 : 1.8} />
-          <span>More</span>
-        </button>
+        {moreItems.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMoreOpen((o) => !o)}
+            aria-expanded={moreOpen}
+            aria-label="More views"
+            className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-semibold transition ${
+              moreActive || moreOpen
+                ? "bg-white text-zinc-950 shadow-[0_4px_16px_rgba(255,255,255,0.22)]"
+                : "text-zinc-400"
+            }`}
+          >
+            <MoreHorizontal className="h-4 w-4" strokeWidth={moreActive || moreOpen ? 2.3 : 1.8} />
+            <span>More</span>
+          </button>
+        )}
       </nav>
 
       <AnimatePresence>

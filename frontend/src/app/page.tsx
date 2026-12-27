@@ -25,8 +25,11 @@ import {
   AuthResponse,
   Ball,
   CategoryMatchesPage,
+  defaultViewForMatchStatus,
   FeedFilter,
+  isViewAllowedForMatchStatus,
   MatchCategory,
+  MatchData,
   MatchFullStats,
   NavView,
   User,
@@ -174,6 +177,7 @@ function AuthenticatedMatchCentre({
 }: AuthenticatedMatchCentreProps) {
   // Start on Matches Board (no match selected) immediately after login
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [seedMatch, setSeedMatch] = useState<MatchData | null>(null);
   const [activeView, setActiveView] = useState<NavView>("home");
   const [boardTab, setBoardTab] = useState<"dashboard" | "leagues">("dashboard");
   const [boardCategory, setBoardCategory] = useState<MatchCategory>("live");
@@ -268,6 +272,7 @@ function AuthenticatedMatchCentre({
     regenerateAiCommentary,
   } = useMatchSocket({
     matchId: selectedMatchId,
+    initialMatch: seedMatch,
     token,
     onWicket: handleWicket,
   });
@@ -308,16 +313,23 @@ function AuthenticatedMatchCentre({
   }, [selectedMatchId, activeView, match?.lastSeq, match?.status, loadFullStats]);
 
   function openMatch(id: string) {
+    const seed =
+      boardData?.matches.find((m) => m.id === id) ||
+      matches.find((m) => m.id === id) ||
+      adminMatches.find((m) => m.id === id) ||
+      null;
+    setSeedMatch(seed);
     setSelectedMatchId(id);
     setFullStats(null);
     setFullStatsError(null);
     setSearchQuery("");
     setFeedFilter("all");
-    setActiveView("live");
+    setActiveView(defaultViewForMatchStatus(seed?.status));
   }
 
   function handleSelectView(view: NavView) {
     if (view === "home") {
+      setSeedMatch(null);
       setSelectedMatchId(null);
       setActiveView("home");
       return;
@@ -361,10 +373,18 @@ function AuthenticatedMatchCentre({
   }
 
   const isBoard = selectedMatchId === null && activeView !== "admin";
-  const matchStatusUpper = (match?.status || "").toUpperCase();
+  const isMatchKnown = Boolean(match && match.id === selectedMatchId);
+  const matchStatusUpper = isMatchKnown ? (match?.status || "").toUpperCase() : "";
   const isMatchLive = matchStatusUpper === "LIVE";
   const isMatchCompleted = matchStatusUpper === "COMPLETED";
   const isMatchUpcoming = matchStatusUpper === "UPCOMING";
+
+  useEffect(() => {
+    if (!selectedMatchId || !isMatchKnown || activeView === "home" || activeView === "admin") return;
+    if (!isViewAllowedForMatchStatus(activeView, matchStatusUpper)) {
+      setActiveView(defaultViewForMatchStatus(matchStatusUpper));
+    }
+  }, [selectedMatchId, isMatchKnown, matchStatusUpper, activeView]);
 
   const loadedMatchId = match?.id;
 
@@ -614,7 +634,7 @@ function AuthenticatedMatchCentre({
           user={user}
           isAdmin={user.role === "admin"}
           isLive={isMatchLive}
-          isCompleted={isMatchCompleted}
+          matchStatus={matchStatusUpper || null}
           hasMatch={Boolean(selectedMatchId)}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
@@ -629,13 +649,20 @@ function AuthenticatedMatchCentre({
               <p aria-live="polite" className="mt-0.5 truncate text-xs text-zinc-400">
                 {activeView === "admin" ? (
                   meta.desc
+                ) : !isMatchKnown ? (
+                  "Loading match..."
                 ) : (
                   <>
-                    {match?.venue || match?.id || "Match"} · {match?.teamA || "Team A"} vs{" "}
-                    {match?.teamB || "Team B"} · Innings {currentInnings}
-                    <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
-                      ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
-                    </span>
+                    {match?.venue || match?.id} · {match?.teamA} vs {match?.teamB}
+                    {!isMatchUpcoming && (
+                      <>
+                        {" "}
+                        · Innings {currentInnings}
+                        <span className="ml-2 font-semibold text-zinc-300 tabular-nums md:hidden">
+                          ({scorecard?.runs ?? 0}/{scorecard?.wickets ?? 0} in {scorecard?.overs ?? "0.0"})
+                        </span>
+                      </>
+                    )}
                   </>
                 )}
               </p>
@@ -674,7 +701,12 @@ function AuthenticatedMatchCentre({
                     : "border-rose-500/35 bg-rose-500/15 text-rose-300"
                 }`}
               >
-                {isMatchCompleted ? (
+                {!isMatchKnown && activeView !== "admin" ? (
+                  <>
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+                    Loading...
+                  </>
+                ) : isMatchCompleted ? (
                   <>
                     <span className="h-2 w-2 rounded-full bg-zinc-400" />
                     <span className="tabular-nums">
@@ -778,7 +810,7 @@ function AuthenticatedMatchCentre({
             </div>
           )}
 
-          {activeView !== "admin" && (
+          {activeView !== "admin" && !isMatchUpcoming && isMatchKnown && (
             <div
               role="tablist"
               aria-label="More match views"
@@ -790,7 +822,9 @@ function AuthenticatedMatchCentre({
                   { id: "highlights", label: "Highlights" },
                   { id: "team", label: "Team" },
                 ] as const
-              ).map((tab) => {
+              )
+                .filter((tab) => isViewAllowedForMatchStatus(tab.id, matchStatusUpper))
+                .map((tab) => {
                 const active = activeView === tab.id;
                 return (
                   <button
@@ -984,7 +1018,10 @@ function AuthenticatedMatchCentre({
                   activeMatch={match}
                   scorecard={scorecard}
                   balls={balls}
-                  onSelectMatch={setSelectedMatchId}
+                  onSelectMatch={(id) => {
+                    setSeedMatch(adminMatches.find((m) => m.id === id) ?? null);
+                    setSelectedMatchId(id);
+                  }}
                   onCreateMatch={createMatch}
                   onUpdateMatch={updateMatch}
                   onPostBall={postBall}
@@ -1003,7 +1040,7 @@ function AuthenticatedMatchCentre({
         onSelectView={handleSelectView}
         onOpenSearch={() => setSearchOpen(true)}
         isAdmin={user.role === "admin"}
-        isCompleted={isMatchCompleted}
+        matchStatus={matchStatusUpper || null}
       />
 
       <AnimatePresence>
@@ -1045,58 +1082,68 @@ function AuthenticatedMatchCentre({
                 </button>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("live");
-                    setFeedFilter("all");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Live Commentary
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("scorecard");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Scorecard
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("stats");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Match Stats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("highlights");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Highlights
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectView("leaderboard");
-                    setSearchOpen(false);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
-                >
-                  Leaderboard
-                </button>
-                {!isMatchCompleted && (
+                {isViewAllowedForMatchStatus("live", matchStatusUpper) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("live");
+                      setFeedFilter("all");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Live Commentary
+                  </button>
+                )}
+                {isViewAllowedForMatchStatus("scorecard", matchStatusUpper) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("scorecard");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Scorecard
+                  </button>
+                )}
+                {isViewAllowedForMatchStatus("stats", matchStatusUpper) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("stats");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Match Stats
+                  </button>
+                )}
+                {isViewAllowedForMatchStatus("highlights", matchStatusUpper) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("highlights");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Highlights
+                  </button>
+                )}
+                {isViewAllowedForMatchStatus("leaderboard", matchStatusUpper) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectView("leaderboard");
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                  >
+                    Leaderboard
+                  </button>
+                )}
+                {isViewAllowedForMatchStatus("chat", matchStatusUpper) && (
                   <button
                     type="button"
                     onClick={() => {

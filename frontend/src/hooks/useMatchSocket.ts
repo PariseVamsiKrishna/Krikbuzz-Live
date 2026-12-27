@@ -45,11 +45,12 @@ interface QueuedBallFrame {
 
 interface UseMatchSocketOptions {
   matchId: string | null;
+  initialMatch?: MatchData | null;
   token?: string | null;
   onWicket?: (ball: Ball) => void;
 }
 
-export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptions) {
+export function useMatchSocket({ matchId, initialMatch, token, onWicket }: UseMatchSocketOptions) {
   const [matches, setMatches] = useState<MatchData[]>([]);
   const [adminMatches, setAdminMatches] = useState<MatchData[]>([]);
   const [match, setMatch] = useState<MatchData | null>(null);
@@ -90,6 +91,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const matchRef = useRef<MatchData | null>(null);
   const scorecardRef = useRef<Scorecard | null>(null);
   const requestIdRef = useRef<number>(0);
+  const initialMatchRef = useRef<MatchData | null | undefined>(initialMatch);
   const leaderboardLoadedForRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(token ?? null);
   const retryAttemptRef = useRef<number>(0);
@@ -107,6 +109,10 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   useEffect(() => {
     onWicketRef.current = onWicket;
   }, [onWicket]);
+
+  useEffect(() => {
+    initialMatchRef.current = initialMatch;
+  }, [initialMatch]);
 
   useEffect(() => {
     matchIdRef.current = matchId;
@@ -797,8 +803,13 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     unmountedRef.current = false;
     ballMapRef.current = new Map();
     lastSeqRef.current = 0;
-    matchRef.current = null;
-    scorecardRef.current = null;
+    const seeded =
+      matchId && initialMatchRef.current?.id === matchId ? initialMatchRef.current : null;
+    matchRef.current = seeded;
+    scorecardRef.current = seeded?.scorecard ?? null;
+    setMatch(seeded);
+    setScorecard(seeded?.scorecard ?? null);
+    setInningsSummaries(seeded?.inningsSummaries || []);
     resetReplayState();
     leaderboardLoadedForRef.current = null;
     setLeaderboardLoading(false);
@@ -806,7 +817,6 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     setLeaderboard([]);
     setChatMessages([]);
     setMyPredictions([]);
-    setInningsSummaries([]);
     setLoading(true);
     bootstrap();
 

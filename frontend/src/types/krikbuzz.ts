@@ -234,6 +234,17 @@ export interface MatchContextPayload {
 
 export type NavView = "home" | "live" | "scorecard" | "stats" | "highlights" | "team" | "chat" | "leaderboard" | "ask" | "admin";
 
+export function isViewAllowedForMatchStatus(view: NavView, status?: string | null): boolean {
+  if (view === "home" || view === "admin" || view === "team" || view === "ask") return true;
+  const st = (status || "").toUpperCase();
+  if (st === "COMPLETED") return view !== "chat";
+  return st === "LIVE";
+}
+
+export function defaultViewForMatchStatus(status?: string | null): NavView {
+  return (status || "").toUpperCase() === "UPCOMING" ? "team" : "live";
+}
+
 export type FeedFilter = "all" | "highlights";
 
 export interface OverStat {
