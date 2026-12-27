@@ -83,8 +83,8 @@ public class AdminMatchService {
         }
 
         int overs = req.oversPerInnings() == null ? 5 : req.oversPerInnings();
-        if (overs < 1 || overs > 50) {
-            throw AppException.badRequest("oversPerInnings must be between 1 and 50");
+        if (overs < 1 || overs > 500) {
+            throw AppException.badRequest("oversPerInnings must be between 1 and 500");
         }
 
         String id = isBlank(req.id()) ? generateSlug(teamA, teamB) : slugify(req.id());

@@ -91,7 +91,6 @@ const SAMPLE_TEAM_B: SquadSlot[] = [
   { name: "Josh Hazlewood", role: "BOWLER" },
 ];
 
-const OVERS_PRESETS = [2, 5, 10, 20, 50];
 const RUN_VALUES = [0, 1, 2, 3, 4, 6];
 const WIDE_EXTRA_OPTIONS = [0, 1, 2, 3, 4];
 const NB_BAT_OPTIONS = [0, 1, 2, 3, 4, 6];
@@ -166,7 +165,7 @@ export function AdminStudioView({
   const [teamBInput, setTeamBInput] = useState("Australia");
   const [venue, setVenue] = useState("");
   const [scheduledAtInput, setScheduledAtInput] = useState(defaultDateTimeLocal);
-  const [oversPerInnings, setOversPerInnings] = useState(5);
+  const [oversPerInningsInput, setOversPerInningsInput] = useState("20");
   const [leagueId, setLeagueId] = useState("");
   const [leagues, setLeagues] = useState<League[]>([]);
   const [leagueName, setLeagueName] = useState("");
@@ -503,6 +502,12 @@ export function AdminStudioView({
       return n;
     });
 
+    const parsedOvers = Number.parseInt(oversPerInningsInput.trim(), 10);
+    if (!Number.isFinite(parsedOvers) || parsedOvers < 1 || parsedOvers > 500) {
+      setBanner({ ok: false, text: "Overs per innings must be a whole number between 1 and 500." });
+      return;
+    }
+
     setBanner(null);
     setCreating(true);
     try {
@@ -510,7 +515,7 @@ export function AdminStudioView({
         teamA,
         teamB,
         battingFirst: teamA,
-        oversPerInnings: Math.min(50, Math.max(1, Number(oversPerInnings) || 5)),
+        oversPerInnings: parsedOvers,
         venue: venue.trim() || undefined,
         scheduledAt: parsedTime.toISOString(),
         mode: "MANUAL",
@@ -944,34 +949,22 @@ export function AdminStudioView({
 
             <div>
               <label htmlFor="admin-overs" className="mb-1.5 block text-xs font-medium text-zinc-300">
-                Overs per Innings
+                Overs per Innings <span className="text-zinc-500">(any value, 1–500)</span>
               </label>
-              <div className="flex flex-wrap items-center gap-2">
-                {OVERS_PRESETS.map((ov) => (
-                  <button
-                    key={ov}
-                    type="button"
-                    onClick={() => setOversPerInnings(ov)}
-                    className={`tabular-nums rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                      oversPerInnings === ov
-                        ? "cta-white border-transparent"
-                        : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]"
-                    }`}
-                  >
-                    {ov}
-                  </button>
-                ))}
-                <input
-                  id="admin-overs"
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={oversPerInnings}
-                  onChange={(e) => setOversPerInnings(Math.min(50, Math.max(1, Number(e.target.value) || 1)))}
-                  aria-label="Custom overs per innings"
-                  className="tabular-nums w-20 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3 py-2 text-center text-xs font-semibold text-white focus:border-white/40 focus:outline-none"
-                />
-              </div>
+              <input
+                id="admin-overs"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={500}
+                value={oversPerInningsInput}
+                onChange={(e) => setOversPerInningsInput(e.target.value)}
+                placeholder="e.g. 20, 50, 90, or 450"
+                className="tabular-nums w-full rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-zinc-500 focus:border-white/40 focus:outline-none sm:max-w-xs"
+              />
+              <p className="mt-1 text-[11px] text-zinc-500">
+                Type any over count (e.g. 12, 20, 50, 90, or up to 450 for a Test-length match; end as Win/Draw/Tie/NR).
+              </p>
             </div>
 
             <div>

@@ -161,6 +161,28 @@ public class AskMatchService {
         }
         snap.put("innings", inningsList);
 
+        BatterStatDto topScorer = findTopScorer(stats.innings());
+        if (topScorer != null) {
+            Map<String, Object> ts = new LinkedHashMap<>();
+            ts.put("name", topScorer.name());
+            ts.put("runs", topScorer.runs());
+            ts.put("balls", topScorer.balls());
+            ts.put("fours", topScorer.fours());
+            ts.put("sixes", topScorer.sixes());
+            ts.put("strikeRate", topScorer.strikeRate());
+            snap.put("topScorer", ts);
+        }
+        BowlerStatDto bestBowler = findBestBowler(stats.innings());
+        if (bestBowler != null) {
+            Map<String, Object> bb = new LinkedHashMap<>();
+            bb.put("name", bestBowler.name());
+            bb.put("wickets", bestBowler.wickets());
+            bb.put("runs", bestBowler.runs());
+            bb.put("overs", bestBowler.overs());
+            bb.put("economy", bestBowler.economy());
+            snap.put("bestBowler", bb);
+        }
+
         List<Map<String, Object>> lastBalls = new ArrayList<>(recentBalls.size());
         for (Ball b : recentBalls) {
             Map<String, Object> bm = new LinkedHashMap<>();
@@ -217,13 +239,7 @@ public class AskMatchService {
         }
 
         if (q.contains("top scorer") || q.contains("highest") || q.contains("most runs") || q.contains("best batter")) {
-            BatterStatDto best = null;
-            for (InningsFullStatsDto inn : innings) {
-                if (inn.scorecard().batters() == null) continue;
-                for (BatterStatDto b : inn.scorecard().batters()) {
-                    if (best == null || b.runs() > best.runs()) best = b;
-                }
-            }
+            BatterStatDto best = findTopScorer(innings);
             if (best == null) return REFUSAL;
             return best.name() + " is the top scorer with " + best.runs() + " runs off "
                     + best.balls() + " balls (" + best.fours() + "x4, " + best.sixes()
@@ -231,20 +247,7 @@ public class AskMatchService {
         }
 
         if (q.contains("best bowler") || q.contains("bowling") || q.contains("most wickets") || q.contains("top bowler")) {
-            BowlerStatDto best = null;
-            for (InningsFullStatsDto inn : innings) {
-                if (inn.scorecard().bowlers() == null) continue;
-                for (BowlerStatDto b : inn.scorecard().bowlers()) {
-                    if (best == null
-                            || b.wickets() > best.wickets()
-                            || (b.wickets() == best.wickets() && b.legalBalls() > 0 && best.legalBalls() == 0)
-                            || (b.wickets() == best.wickets()
-                                && (b.legalBalls() > 0) == (best.legalBalls() > 0)
-                                && b.economy() < best.economy())) {
-                        best = b;
-                    }
-                }
-            }
+            BowlerStatDto best = findBestBowler(innings);
             if (best == null) return REFUSAL;
             return best.name() + " has the best bowling figures: " + best.wickets() + "/"
                     + best.runs() + " in " + best.overs() + " overs (Econ " + best.economy() + ").";
@@ -288,6 +291,35 @@ public class AskMatchService {
         }
 
         return REFUSAL;
+    }
+
+    private BatterStatDto findTopScorer(List<InningsFullStatsDto> innings) {
+        BatterStatDto best = null;
+        for (InningsFullStatsDto inn : innings) {
+            if (inn.scorecard().batters() == null) continue;
+            for (BatterStatDto b : inn.scorecard().batters()) {
+                if (best == null || b.runs() > best.runs()) best = b;
+            }
+        }
+        return best;
+    }
+
+    private BowlerStatDto findBestBowler(List<InningsFullStatsDto> innings) {
+        BowlerStatDto best = null;
+        for (InningsFullStatsDto inn : innings) {
+            if (inn.scorecard().bowlers() == null) continue;
+            for (BowlerStatDto b : inn.scorecard().bowlers()) {
+                if (best == null
+                        || b.wickets() > best.wickets()
+                        || (b.wickets() == best.wickets() && b.legalBalls() > 0 && best.legalBalls() == 0)
+                        || (b.wickets() == best.wickets()
+                            && (b.legalBalls() > 0) == (best.legalBalls() > 0)
+                            && b.economy() < best.economy())) {
+                    best = b;
+                }
+            }
+        }
+        return best;
     }
 
     private List<String> parseSquad(String json) {
