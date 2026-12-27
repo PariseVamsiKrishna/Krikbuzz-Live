@@ -140,9 +140,13 @@ public class MatchService {
         int extras = 0;
         int fours = 0;
         int sixes = 0;
+        int dotBalls = 0;
         Map<Integer, int[]> byOver = new TreeMap<>();
         for (Ball b : inningsBalls) {
-            if (b.isLegal()) legalCount++;
+            if (b.isLegal()) {
+                legalCount++;
+                if (b.getTotalRuns() == 0) dotBalls++;
+            }
             extras += b.getRunsExtras();
             if (b.getRunsBatter() == 4) fours++;
             else if (b.getRunsBatter() == 6) sixes++;
@@ -156,7 +160,7 @@ public class MatchService {
         List<OverSummaryDto> overs = byOver.entrySet().stream()
                 .map(e -> new OverSummaryDto(e.getKey(), e.getValue()[0], e.getValue()[1], e.getValue()[2]))
                 .toList();
-        return new InningsFullStatsDto(sc, extras, fours, sixes, overs, highlights);
+        return new InningsFullStatsDto(sc, extras, fours, sixes, dotBalls, overs, highlights);
     }
 
     public MatchDto toMatchDto(Match match) {

@@ -6,5 +6,5 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CompletedMatchRepository extends JpaRepository<CompletedMatch, String> {
-    Page<CompletedMatch> findAllByOrderByCompletedAtDesc(Pageable pageable);
+    Page<CompletedMatch> findAllByOrderByCompletedAtDescMatchIdAsc(Pageable pageable);
 }

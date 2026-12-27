@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bell, BellOff, CalendarClock, CheckCircle2, Radio, Search, Trophy, User as UserIcon, WifiOff, X } from "lucide-react";
 import { AdminStudioView } from "@/components/AdminStudioView";
@@ -47,12 +47,27 @@ const VIEW_META: Record<NavView, { title: string; desc: string }> = {
   admin: { title: "Admin Studio", desc: "Schedule matches, run toss & score ball-by-ball" },
 };
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return false;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload?.exp === "number" && payload.exp * 1000 <= Date.now();
+  } catch {
+    return false;
+  }
+}
+
 function readStoredAuth(): { token: string; user: User } | null {
   for (const store of [localStorage, sessionStorage]) {
     try {
       const savedToken = store.getItem("krikbuzz:token");
       const savedUser = store.getItem("krikbuzz:user");
       if (!savedToken?.trim() || !savedUser) continue;
+      if (isJwtExpired(savedToken)) {
+        clearStoredAuth();
+        return null;
+      }
       const parsed = JSON.parse(savedUser) as Partial<User>;
       if (parsed?.id && parsed?.email && parsed?.name && (parsed.role === "fan" || parsed.role === "admin")) {
         return { token: savedToken, user: parsed as User };
@@ -98,6 +113,13 @@ export default function KrikbuzzMatchCentre() {
       setUser(restored.user);
     }
     setAuthReady(true);
+    const onUnauthorized = () => {
+      clearStoredAuth();
+      setToken(null);
+      setUser(null);
+    };
+    window.addEventListener("krikbuzz:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("krikbuzz:unauthorized", onUnauthorized);
   }, []);
 
   function handleAuthSuccess(auth: AuthResponse, rememberMe = true) {
@@ -168,6 +190,8 @@ function AuthenticatedMatchCentre({
   const [fullStats, setFullStats] = useState<MatchFullStats | null>(null);
   const [fullStatsLoading, setFullStatsLoading] = useState(false);
   const [fullStatsError, setFullStatsError] = useState<string | null>(null);
+  const fullStatsReqRef = useRef(0);
+  const boardReqRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -219,6 +243,7 @@ function AuthenticatedMatchCentre({
     leaderboard,
     chatMessages,
     myPredictions,
+    inningsSummaries,
     connectionState,
     isMockMode,
     catchUpBehind,
@@ -247,7 +272,7 @@ function AuthenticatedMatchCentre({
 
   useEffect(() => {
     refreshMyPredictions(token);
-  }, [token, refreshMyPredictions, match?.currentOver]);
+  }, [token, refreshMyPredictions, match?.currentOver, match?.currentInnings, match?.status, leaderboard]);
 
   useEffect(() => {
     if (activeView === "admin" && user.role === "admin") {
@@ -257,15 +282,18 @@ function AuthenticatedMatchCentre({
 
   const loadFullStats = useCallback(
     async (targetId: string, kind: "stats" | "scorecard") => {
+      const reqId = ++fullStatsReqRef.current;
       setFullStatsLoading(true);
       setFullStatsError(null);
       try {
         const res = await fetchMatchFullStats(targetId, kind);
+        if (fullStatsReqRef.current !== reqId) return;
         setFullStats(res);
       } catch {
+        if (fullStatsReqRef.current !== reqId) return;
         setFullStatsError("Could not load full match scorecard and stats.");
       } finally {
-        setFullStatsLoading(false);
+        if (fullStatsReqRef.current === reqId) setFullStatsLoading(false);
       }
     },
     [fetchMatchFullStats]
@@ -284,6 +312,9 @@ function AuthenticatedMatchCentre({
   function openMatch(id: string) {
     setSelectedMatchId(id);
     setFullStats(null);
+    setFullStatsError(null);
+    setSearchQuery("");
+    setFeedFilter("all");
     setActiveView("live");
   }
 
@@ -310,7 +341,11 @@ function AuthenticatedMatchCentre({
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (alertsEnabled) {
       setAlertsEnabled(false);
-      localStorage.setItem("krikbuzz:alerts", "false");
+      try {
+        localStorage.setItem("krikbuzz:alerts", "false");
+      } catch {
+        // ignore storage errors
+      }
       return;
     }
     const perm =
@@ -319,7 +354,11 @@ function AuthenticatedMatchCentre({
         : Notification.permission;
     if (perm === "granted") {
       setAlertsEnabled(true);
-      localStorage.setItem("krikbuzz:alerts", "true");
+      try {
+        localStorage.setItem("krikbuzz:alerts", "true");
+      } catch {
+        // ignore storage errors
+      }
     }
   }
 
@@ -331,15 +370,18 @@ function AuthenticatedMatchCentre({
 
   const loadBoardPage = useCallback(
     async (category: MatchCategory, page: number) => {
+      const reqId = ++boardReqRef.current;
       setBoardLoading(true);
       setBoardError(null);
       try {
         const res = await fetchCategoryPage(category, page, BOARD_PAGE_SIZE);
+        if (boardReqRef.current !== reqId) return;
         setBoardData(res);
       } catch {
+        if (boardReqRef.current !== reqId) return;
         setBoardError("Backend is waking up or unreachable. Please click Retry.");
       } finally {
-        setBoardLoading(false);
+        if (boardReqRef.current === reqId) setBoardLoading(false);
       }
     },
     [fetchCategoryPage]
@@ -347,22 +389,21 @@ function AuthenticatedMatchCentre({
 
   useEffect(() => {
     if (!isBoard) return;
-    let cancelled = false;
+    const reqId = ++boardReqRef.current;
     setBoardLoading(true);
     setBoardError(null);
     fetchCategoryPage(boardCategory, boardPage, BOARD_PAGE_SIZE)
       .then((res) => {
-        if (!cancelled) setBoardData(res);
+        if (boardReqRef.current === reqId) setBoardData(res);
       })
       .catch(() => {
-        if (!cancelled) setBoardError("Backend is waking up or unreachable. Please click Retry.");
+        if (boardReqRef.current === reqId) {
+          setBoardError("Backend is waking up or unreachable. Please click Retry.");
+        }
       })
       .finally(() => {
-        if (!cancelled) setBoardLoading(false);
+        if (boardReqRef.current === reqId) setBoardLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [isBoard, boardCategory, boardPage, fetchCategoryPage]);
 
   function handleChangeBoardCategory(next: MatchCategory) {
@@ -376,7 +417,7 @@ function AuthenticatedMatchCentre({
   }
 
   const meta = VIEW_META[activeView];
-  const lastSix = balls.slice(0, 6).reverse();
+  const lastSix = balls.filter((b) => b.innings === currentInnings).slice(0, 6).reverse();
 
   // Initial post-login Dashboard (same floating sidebar + main glass panel shell as each match)
   if (isBoard) {
@@ -433,12 +474,12 @@ function AuthenticatedMatchCentre({
                   role="status"
                   aria-live="polite"
                   className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-xl ${
-                    boardError || connectionState === "offline"
+                    boardError
                       ? "border-rose-500/35 bg-rose-500/15 text-rose-300"
                       : "border-white/15 bg-white/[0.05] text-zinc-100"
                   }`}
                 >
-                  {boardError || connectionState === "offline" ? (
+                  {boardError ? (
                     <>
                       <WifiOff className="h-3.5 w-3.5" />
                       Offline
@@ -446,7 +487,7 @@ function AuthenticatedMatchCentre({
                   ) : (
                     <>
                       <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-                      {connectionState === "mock" ? "Demo Data" : "Connected"}
+                      {isMockMode ? "Demo Data" : "Connected"}
                     </>
                   )}
                 </span>
@@ -547,12 +588,13 @@ function AuthenticatedMatchCentre({
           onSelectFeedFilter={setFeedFilter}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-          openOver={openOver}
+          openOver={openOver <= (match?.oversPerInnings ?? 5) ? openOver : 0}
           matchInnings={currentInnings}
           progressPct={progressPct}
           user={user}
           isAdmin={user.role === "admin"}
           isLive={isMatchLive}
+          hasMatch={Boolean(selectedMatchId)}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
@@ -715,6 +757,40 @@ function AuthenticatedMatchCentre({
             </div>
           )}
 
+          {activeView !== "admin" && (
+            <div
+              role="tablist"
+              aria-label="More match views"
+              className="mb-4 flex items-center gap-2 overflow-x-auto pb-0.5 md:hidden"
+            >
+              {(
+                [
+                  { id: "leaderboard", label: "Leaderboard" },
+                  { id: "highlights", label: "Highlights" },
+                  { id: "team", label: "Team" },
+                ] as const
+              ).map((tab) => {
+                const active = activeView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSelectView(tab.id)}
+                    className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "border-white bg-white text-zinc-950"
+                        : "border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView}
@@ -778,6 +854,7 @@ function AuthenticatedMatchCentre({
                       onChangeFilter={setFeedFilter}
                       searchQuery={searchQuery}
                       loading={loading}
+                      inningsSummaries={inningsSummaries}
                     />
                     {isMatchLive && (
                       <PredictionsView
@@ -828,6 +905,7 @@ function AuthenticatedMatchCentre({
                   loading={fullStatsLoading}
                   error={fullStatsError}
                   onRetry={() => selectedMatchId && loadFullStats(selectedMatchId, "stats")}
+                  inningsSummaries={inningsSummaries}
                 />
               )}
 
@@ -900,6 +978,7 @@ function AuthenticatedMatchCentre({
       <MobileNav
         activeView={activeView}
         onSelectView={handleSelectView}
+        onOpenSearch={() => setSearchOpen(true)}
         isAdmin={user.role === "admin"}
       />
 

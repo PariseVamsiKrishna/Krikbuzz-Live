@@ -15,6 +15,12 @@ const ROLE_META: Record<PlayerRole, { label: string; group: string; short: strin
     short: "BAT",
     cls: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   },
+  WICKET_KEEPER: {
+    label: "Wicket-Keeper",
+    group: "Wicket-Keepers",
+    short: "WK",
+    cls: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  },
   ALL_ROUNDER: {
     label: "All-Rounder",
     group: "All-Rounders",
@@ -29,7 +35,7 @@ const ROLE_META: Record<PlayerRole, { label: string; group: string; short: strin
   },
 };
 
-const ROLE_ORDER: PlayerRole[] = ["BATTER", "ALL_ROUNDER", "BOWLER"];
+const ROLE_ORDER: PlayerRole[] = ["BATTER", "WICKET_KEEPER", "ALL_ROUNDER", "BOWLER"];
 
 function SquadCard({
   teamName,
@@ -193,14 +199,14 @@ export function TeamView({ match, scorecard }: TeamViewProps) {
           teamName={match.teamA}
           players={squadA}
           roles={match.teamARoles}
-          roleLabel={teamAIsBatting ? "Batting" : "Bowling"}
+          roleLabel={match.status === "UPCOMING" ? "Squad" : teamAIsBatting ? "Batting" : "Bowling"}
           isFallback={!hasSquadA && squadA.length > 0}
         />
         <SquadCard
           teamName={match.teamB}
           players={squadB}
           roles={match.teamBRoles}
-          roleLabel={teamAIsBatting ? "Bowling" : "Batting"}
+          roleLabel={match.status === "UPCOMING" ? "Squad" : teamAIsBatting ? "Bowling" : "Batting"}
           isFallback={!hasSquadB && squadB.length > 0}
         />
       </div>

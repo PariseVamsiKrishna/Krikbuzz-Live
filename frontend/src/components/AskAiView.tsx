@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Activity, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { ApiClientError } from "@/lib/api";
@@ -63,10 +63,19 @@ export function AskAiView({
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>;
     setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    };
   }, []);
 
   const matchContext: MatchContextPayload | undefined = useMemo(() => {
@@ -167,6 +176,16 @@ export function AskAiView({
   }
 
   function handleVoice() {
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+      setListening(false);
+      return;
+    }
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -177,14 +196,26 @@ export function AskAiView({
     rec.lang = "en-US";
     rec.interimResults = false;
     rec.maxAlternatives = 1;
-    setListening(true);
     rec.onresult = (e) => {
       const transcript = e.results[0]?.[0]?.transcript;
       if (transcript) setQuestion(transcript);
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    rec.start();
+    rec.onerror = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    rec.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    try {
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+    }
   }
 
   return (
@@ -204,8 +235,9 @@ export function AskAiView({
           </div>
           <p className="text-xs leading-relaxed text-zinc-200">{liveBriefing}</p>
           <p className="mt-2 text-[11px] text-zinc-500">
-            Metadata sent with every prompt: teams, status, venue, toss, squads, batters, bowlers,
-            and last {matchContext.recentBalls.length} recorded deliveries.
+            {isMockMode
+              ? `Local mock mode: grounded in simulated match data and last ${matchContext.recentBalls.length} deliveries.`
+              : "Grounded server-side in recorded match data (scores, batters, bowlers, over runs, and last 10 deliveries)."}
           </p>
         </div>
       )}
@@ -242,7 +274,7 @@ export function AskAiView({
           <input
             id="ask-ai-input"
             type="text"
-            maxLength={300}
+            maxLength={400}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder={

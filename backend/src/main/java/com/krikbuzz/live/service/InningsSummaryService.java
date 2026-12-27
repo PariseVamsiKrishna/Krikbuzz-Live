@@ -17,10 +17,10 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.*;
@@ -39,6 +39,10 @@ public class InningsSummaryService {
     private final LlmClient llmClient;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate readTx;
+    private final TransactionTemplate writeTx;
+
+    private record SummaryInputs(ScorecardDto scorecard, List<Ball> balls) {}
 
     public InningsSummaryService(
             MatchRepository matchRepository,
@@ -47,7 +51,8 @@ public class InningsSummaryService {
             ScorecardCalculator scorecardCalculator,
             LlmClient llmClient,
             ApplicationEventPublisher eventPublisher,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            PlatformTransactionManager txManager
     ) {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
@@ -56,33 +61,50 @@ public class InningsSummaryService {
         this.llmClient = llmClient;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
+        this.writeTx = new TransactionTemplate(txManager);
     }
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onInningsCompleted(InningsCompletedEvent event) {
-        if (summaryRepository.findByMatchIdAndMatchCycleAndInnings(
-                event.matchId(), event.matchCycle(), (short) event.innings()).isPresent()) {
+        SummaryInputs inputs = readTx.execute(status -> {
+            if (summaryRepository.findByMatchIdAndMatchCycleAndInnings(
+                    event.matchId(), event.matchCycle(), (short) event.innings()).isPresent()) {
+                return null;
+            }
+            Match match = matchRepository.findById(event.matchId()).orElse(null);
+            if (match == null) return null;
+            List<Ball> balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(
+                    event.matchId(), event.matchCycle(), (short) event.innings());
+            if (balls.isEmpty()) return null;
+
+            Integer target = event.innings() == 2
+                    ? ballRepository.sumInningsRuns(event.matchId(), event.matchCycle(), (short) 1) + 1
+                    : null;
+            int legalBalls = 0;
+            for (Ball b : balls) {
+                if (b.isLegal()) legalBalls++;
+            }
+            int finalOver = legalBalls == 0 ? 1 : (legalBalls / 6) + (legalBalls % 6 == 0 ? 0 : 1);
+            ScorecardDto sc = scorecardCalculator.calculateScorecard(match, balls, event.innings(), target, finalOver);
+            return new SummaryInputs(sc, balls);
+        });
+        if (inputs == null) {
             return;
         }
-        Match match = matchRepository.findById(event.matchId()).orElse(null);
-        if (match == null) return;
-        List<Ball> balls = ballRepository.findByMatchIdAndMatchCycleAndInningsOrderBySeqAsc(
-                event.matchId(), event.matchCycle(), (short) event.innings());
-        if (balls.isEmpty()) return;
 
-        Integer target = event.innings() == 2
-                ? ballRepository.sumInningsRuns(event.matchId(), event.matchCycle(), (short) 1) + 1
-                : null;
-        ScorecardDto sc = scorecardCalculator.calculateScorecard(match, balls, event.innings(), target);
-        List<String> highlights = generateHighlights(sc, balls);
+        // Call LLM outside any DB transaction so Hikari connections are never held
+        List<String> highlights = generateHighlights(inputs.scorecard(), inputs.balls());
 
         try {
             String json = objectMapper.writeValueAsString(highlights);
-            summaryRepository.saveAndFlush(new InningsSummary(
-                    event.matchId(), event.matchCycle(), (short) event.innings(), json, Instant.now()));
-            eventPublisher.publishEvent(new InningsSummaryReadyEvent(event.matchId(), event.innings(), highlights));
+            writeTx.executeWithoutResult(status -> {
+                summaryRepository.saveAndFlush(new InningsSummary(
+                        event.matchId(), event.matchCycle(), (short) event.innings(), json, Instant.now()));
+                eventPublisher.publishEvent(new InningsSummaryReadyEvent(event.matchId(), event.innings(), highlights));
+            });
         } catch (DataIntegrityViolationException ignored) {
             // Already generated concurrently
         } catch (Exception ignored) {
@@ -133,6 +155,7 @@ public class InningsSummaryService {
 
         BowlerStatDto bestBowler = sc.bowlers() == null ? null : sc.bowlers().stream()
                 .max(Comparator.comparingInt(BowlerStatDto::wickets)
+                        .thenComparingInt(b -> b.legalBalls() > 0 ? 1 : 0)
                         .thenComparing(b -> -b.economy())).orElse(null);
         String line3 = bestBowler != null
                 ? "Best bowling: " + bestBowler.name() + " " + bestBowler.wickets() + "/" + bestBowler.runs()

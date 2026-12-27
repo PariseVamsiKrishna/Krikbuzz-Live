@@ -64,5 +64,21 @@ class BallReplayCacheTest {
         JsonNode early = mapper.readTree(cache.getSince("m2", 0).get(0).getPayload());
         assertEquals("Early AI line", early.get("commentary").asText());
         assertEquals("Early AI line", early.get("ball").get("aiCommentary").asText());
+
+        // Sequence gap forces DB fallback (null) instead of silently omitting missing ball
+        cache.put("gap", 1, ballMsg(1, "One"));
+        cache.put("gap", 3, ballMsg(3, "Three"));
+        assertNull(cache.getSince("gap", 0));
+        assertNull(cache.getSince("gap", 1));
+        assertEquals(1, cache.getSince("gap", 2).size());
+
+        // Known empty match skips DB lookups until first ball or eviction
+        cache.markKnownEmpty("empty-1");
+        assertTrue(cache.isKnownEmpty("empty-1"));
+        cache.put("empty-1", 1, ballMsg(1, "First ball"));
+        assertFalse(cache.isKnownEmpty("empty-1"));
+        cache.markKnownEmpty("empty-2");
+        cache.evict("empty-2");
+        assertFalse(cache.isKnownEmpty("empty-2"));
     }
 }

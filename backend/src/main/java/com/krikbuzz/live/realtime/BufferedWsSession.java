@@ -104,7 +104,8 @@ public class BufferedWsSession {
         try {
             delegate.sendMessage(message);
             return true;
-        } catch (IOException | IllegalStateException e) {
+        } catch (RuntimeException | IOException e) {
+            // Includes SessionLimitExceededException thrown by ConcurrentWebSocketSessionDecorator
             log.debug("Dropping slow/closed WS session {}: {}", sessionId, e.getMessage());
             state = State.CLOSED;
             safeCloseDelegate();

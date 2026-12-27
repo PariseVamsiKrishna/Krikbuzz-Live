@@ -6,17 +6,20 @@ import com.krikbuzz.live.entity.User;
 import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.repository.UserRepository;
+import com.krikbuzz.live.service.MatchHighlightService;
 import com.krikbuzz.live.service.MatchStatusSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -28,6 +31,7 @@ public class DataSeeder implements ApplicationRunner {
     private final MatchRepository matchRepository;
     private final BallRepository ballRepository;
     private final MatchStatusSyncService statusSyncService;
+    private final MatchHighlightService highlightService;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final String adminEmail;
@@ -41,6 +45,7 @@ public class DataSeeder implements ApplicationRunner {
             MatchRepository matchRepository,
             BallRepository ballRepository,
             MatchStatusSyncService statusSyncService,
+            MatchHighlightService highlightService,
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             @Value("${app.admin.email}") String adminEmail,
@@ -53,6 +58,7 @@ public class DataSeeder implements ApplicationRunner {
         this.matchRepository = matchRepository;
         this.ballRepository = ballRepository;
         this.statusSyncService = statusSyncService;
+        this.highlightService = highlightService;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.adminEmail = adminEmail;
@@ -68,10 +74,14 @@ public class DataSeeder implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         if (seedDemoMatch) {
             Match demo = matchRepository.findById(demoMatchId).orElseGet(() -> {
-                Match created = matchRepository.save(new Match(
-                        demoMatchId, "India", "Australia", "LIVE", (short) 1, 1, 1, 0, Instant.now()));
-                log.info("Seeded live demo match '{}': India vs Australia", demoMatchId);
-                return created;
+                try {
+                    Match created = matchRepository.saveAndFlush(new Match(
+                            demoMatchId, "India", "Australia", "LIVE", (short) 1, 1, 1, 0, Instant.now()));
+                    log.info("Seeded live demo match '{}': India vs Australia", demoMatchId);
+                    return created;
+                } catch (DataIntegrityViolationException e) {
+                    return matchRepository.findById(demoMatchId).orElseThrow();
+                }
             });
 
             // shortcut: sample balls are skipped when disabled (e.g. legacy tests expecting empty demo) or once any ball exists
@@ -86,6 +96,11 @@ public class DataSeeder implements ApplicationRunner {
                         sampleBall(demo, 6, 1, 4, true, 6, 0, "NONE", false, null, null, "V. Kohli", "R. Sharma", "M. Starc", "Lofted cleanly over long-on for six!", base.plusSeconds(100))
                 );
                 ballRepository.saveAll(samples);
+                List<Ball> prior = new ArrayList<>();
+                for (Ball sb : samples) {
+                    highlightService.recordHighlightsForBall(sb, prior);
+                    prior.add(sb);
+                }
                 demo.setLastSeq(samples.size());
                 demo.setCurrentOver(1);
                 demo.setUpdatedAt(base.plusSeconds(100));
@@ -100,15 +115,19 @@ public class DataSeeder implements ApplicationRunner {
             if (adminPassword == null || adminPassword.isBlank()) {
                 log.warn("ADMIN_PASSWORD is not set; skipping default admin seeding for '{}'", normalizedEmail);
             } else {
-                userRepository.save(new User(
-                        UUID.randomUUID(),
-                        normalizedEmail,
-                        passwordEncoder.encode(adminPassword),
-                        adminName,
-                        "admin",
-                        Instant.now()
-                ));
-                log.info("Seeded default admin user '{}'", normalizedEmail);
+                try {
+                    userRepository.saveAndFlush(new User(
+                            UUID.randomUUID(),
+                            normalizedEmail,
+                            passwordEncoder.encode(adminPassword),
+                            adminName,
+                            "admin",
+                            Instant.now()
+                    ));
+                    log.info("Seeded default admin user '{}'", normalizedEmail);
+                } catch (DataIntegrityViolationException ignored) {
+                    // Seeded concurrently by another instance
+                }
             }
         }
     }

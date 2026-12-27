@@ -90,7 +90,7 @@ public class BallIngestionService {
         List<String> bowlingSquad = parseSquad(battingIsTeamA ? match.getTeamBSquad() : match.getTeamASquad());
 
         CricketStateMachine.DeliveryOutcome outcome = stateMachine.resolve(
-                req, innings, overNumber, existing, battingSquad, bowlingSquad);
+                req, innings, overNumber, existing, battingSquad, bowlingSquad, battingIsTeamA);
         boolean isLegal = scorecardCalculator.isLegalDelivery(outcome.extraType());
         int nextSeq = match.getLastSeq() + 1;
 
@@ -153,7 +153,7 @@ public class BallIngestionService {
                 match.setStatus("LIVE");
             } else if (isManual) {
                 match.setStatus("COMPLETED");
-                match.setCurrentOver((legalAfter / 6) + (overCompleted ? 0 : 1));
+                match.setCurrentOver(Math.max(1, (legalAfter / 6) + (overCompleted ? 0 : 1)));
             } else {
                 // Endless demo loop — NEVER reset lastSeq
                 match.setMatchCycle(cycle + 1);

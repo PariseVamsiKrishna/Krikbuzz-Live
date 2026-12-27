@@ -1,0 +1,4 @@
+ALTER TABLE matches ALTER COLUMN batting_team TYPE VARCHAR(80);
+ALTER TABLE matches ALTER COLUMN bowling_team TYPE VARCHAR(80);
+ALTER TABLE live_matches ALTER COLUMN batting_team TYPE VARCHAR(80);
+ALTER TABLE live_matches ALTER COLUMN bowling_team TYPE VARCHAR(80);

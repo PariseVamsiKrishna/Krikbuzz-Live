@@ -19,10 +19,12 @@ public class RedisEventSubscriber implements MessageListener {
     private static final Logger log = LoggerFactory.getLogger(RedisEventSubscriber.class);
 
     private final SessionRegistry sessionRegistry;
+    private final BallReplayCache replayCache;
     private final ObjectMapper objectMapper;
 
-    public RedisEventSubscriber(SessionRegistry sessionRegistry, ObjectMapper objectMapper) {
+    public RedisEventSubscriber(SessionRegistry sessionRegistry, BallReplayCache replayCache, ObjectMapper objectMapper) {
         this.sessionRegistry = sessionRegistry;
+        this.replayCache = replayCache;
         this.objectMapper = objectMapper;
     }
 
@@ -37,9 +39,26 @@ public class RedisEventSubscriber implements MessageListener {
         try {
             JsonNode envelope = objectMapper.readTree(body);
             String matchId = envelope.path("matchId").asText(fallbackMatchId);
+            String type = envelope.path("type").asText("");
             Integer seq = envelope.hasNonNull("seq") ? envelope.get("seq").asInt() : null;
             String payload = envelope.hasNonNull("payload") ? envelope.get("payload").asText() : body;
-            sessionRegistry.fanOut(matchId, seq, new TextMessage(payload));
+            TextMessage textMessage = new TextMessage(payload);
+
+            // Keep local replay cache in sync across instances for balls, commentary edits, and completion evictions
+            if ("ball".equals(type) && seq != null) {
+                replayCache.put(matchId, seq, textMessage);
+            } else if ("commentary".equals(type)) {
+                JsonNode node = objectMapper.readTree(payload);
+                if (node.hasNonNull("seq") && node.hasNonNull("commentary")) {
+                    replayCache.updateCommentary(matchId, node.get("seq").asInt(), node.get("commentary").asText());
+                }
+            } else if ("match_status".equals(type)) {
+                JsonNode node = objectMapper.readTree(payload);
+                if ("COMPLETED".equalsIgnoreCase(node.path("status").asText(""))) {
+                    replayCache.evict(matchId);
+                }
+            }
+            sessionRegistry.fanOut(matchId, seq, textMessage);
         } catch (Exception e) {
             log.warn("Failed to parse Redis envelope on {}: {}", channel, e.getMessage());
         }

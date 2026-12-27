@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record SignupRequest(
-        @NotBlank @Email String email,
+        @NotBlank @Email @Size(max = 255) String email,
         @NotBlank @Size(min = 6, max = 100) String password,
         @NotBlank @Size(min = 1, max = 100) String name
 ) {}

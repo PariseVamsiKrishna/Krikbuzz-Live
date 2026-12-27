@@ -17,6 +17,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -69,14 +71,19 @@ public class LeagueService {
             throw AppException.badRequest("format must be T20, ODI, WTC, or CUSTOM");
         }
 
-        String id = (req.id() == null || req.id().trim().isEmpty())
-                ? slugify(name) + "-" + UUID.randomUUID().toString().substring(0, 6)
-                : slugify(req.id());
-        if (id.isEmpty()) {
-            id = "league-" + UUID.randomUUID().toString().substring(0, 6);
-        }
-        if (id.length() > 64) {
-            id = id.substring(0, 64);
+        String id;
+        if (req.id() == null || req.id().trim().isEmpty()) {
+            String base = slugify(name);
+            if (base.length() > 57) base = base.substring(0, 57);
+            id = (base.isEmpty() ? "league" : base) + "-" + UUID.randomUUID().toString().substring(0, 6);
+        } else {
+            id = slugify(req.id());
+            if (id.isEmpty()) {
+                id = "league-" + UUID.randomUUID().toString().substring(0, 6);
+            }
+            if (id.length() > 64) {
+                throw AppException.badRequest("League id must be 64 characters or fewer");
+            }
         }
         if (leagueRepository.existsById(id)) {
             throw AppException.conflict("League with id '" + id + "' already exists");
@@ -89,6 +96,9 @@ public class LeagueService {
         int ptsNr = req.pointsNr() != null ? req.pointsNr() : (isWtc ? 4 : 1);
         if (ptsWin <= 0 || ptsTie < 0 || ptsDraw < 0 || ptsNr < 0) {
             throw AppException.badRequest("Points must be non-negative (pointsWin must be > 0)");
+        }
+        if (ptsTie > ptsWin || ptsDraw > ptsWin || ptsNr > ptsWin) {
+            throw AppException.badRequest("Tie, draw, and NR points cannot exceed pointsWin");
         }
 
         League league = new League();
@@ -125,8 +135,8 @@ public class LeagueService {
         List<LeagueStanding> rawStandings = standingRepository.findByLeagueId(leagueId);
         rawStandings.sort(Comparator
                 .comparingDouble(LeagueStanding::getPct).reversed()
-                .thenComparingInt(LeagueStanding::getPoints).reversed()
-                .thenComparingInt(LeagueStanding::getWon).reversed()
+                .thenComparing(Comparator.comparingInt(LeagueStanding::getPoints).reversed())
+                .thenComparing(Comparator.comparingInt(LeagueStanding::getWon).reversed())
                 .thenComparing(LeagueStanding::getTeamName, String.CASE_INSENSITIVE_ORDER));
 
         List<LeagueStandingDto> ranked = new ArrayList<>(rawStandings.size());
@@ -148,7 +158,7 @@ public class LeagueService {
 
     @Transactional
     public LeagueDto updateLeagueStatus(String leagueId, String rawStatus) {
-        League league = leagueRepository.findById(leagueId)
+        League league = leagueRepository.findByIdForUpdate(leagueId)
                 .orElseThrow(() -> AppException.notFound("League not found: " + leagueId));
         if (rawStatus == null || rawStatus.trim().isEmpty()) {
             throw AppException.badRequest("status is required");
@@ -172,7 +182,8 @@ public class LeagueService {
         if (!"COMPLETED".equalsIgnoreCase(match.getStatus())) return;
         if (match.getLeagueId() == null || match.getLeagueId().isBlank()) return;
 
-        League league = leagueRepository.findById(match.getLeagueId()).orElse(null);
+        // Lock the parent league so concurrent match completions serialize standing updates
+        League league = leagueRepository.findByIdForUpdate(match.getLeagueId()).orElse(null);
         if (league == null) return;
 
         String explicitType = match.getResultType() == null ? "" : match.getResultType().trim().toUpperCase(Locale.ROOT);
@@ -249,13 +260,26 @@ public class LeagueService {
     @Scheduled(cron = "0 0 3 * * *")
     @Transactional
     public int cleanupExpiredLeagues() {
+        // Also prune old completed cycles of the endless 'demo' match (keeps latest 2 cycles for Supabase 500 MB free tier)
+        matchRepository.findById("demo").ifPresent(demo -> {
+            int minCycle = demo.getMatchCycle() - 1;
+            if (minCycle > 1) {
+                jdbcTemplate.update("DELETE FROM balls WHERE match_id = 'demo' AND match_cycle < ?", minCycle);
+                jdbcTemplate.update("DELETE FROM predictions WHERE match_id = 'demo' AND match_cycle < ?", minCycle);
+                jdbcTemplate.update("DELETE FROM innings_summaries WHERE match_id = 'demo' AND match_cycle < ?", minCycle);
+            }
+        });
         Instant cutoff = Instant.now().minus(365, ChronoUnit.DAYS);
         List<String> expiredIds = leagueRepository.findExpiredLeagueIds(cutoff);
         if (expiredIds.isEmpty()) {
             return 0;
         }
         int deleted = 0;
+        List<String> evictedMatchIds = new ArrayList<>();
         for (String leagueId : expiredIds) {
+            if (leagueRepository.findExpiredByIdForUpdate(leagueId, cutoff).isEmpty()) {
+                continue;
+            }
             List<String> matchIds = jdbcTemplate.queryForList(
                     "SELECT id FROM matches WHERE league_id = ?", String.class, leagueId);
             if (!matchIds.isEmpty()) {
@@ -267,27 +291,49 @@ public class LeagueService {
                 jdbcTemplate.update("DELETE FROM innings_summaries WHERE match_id IN (" + placeholders + ")", args);
                 // Cascades upcoming_matches, live_matches, completed_matches, match_highlights
                 jdbcTemplate.update("DELETE FROM matches WHERE id IN (" + placeholders + ")", args);
-                for (String matchId : matchIds) {
-                    replayCache.evict(matchId);
-                }
+                evictedMatchIds.addAll(matchIds);
             }
             // Cascades league_standings
             jdbcTemplate.update("DELETE FROM leagues WHERE id = ?", leagueId);
             deleted++;
+        }
+        if (!evictedMatchIds.isEmpty()) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        for (String matchId : evictedMatchIds) {
+                            replayCache.evict(matchId);
+                        }
+                    }
+                });
+            } else {
+                for (String matchId : evictedMatchIds) {
+                    replayCache.evict(matchId);
+                }
+            }
         }
         log.info("Cleaned up {} expired league(s) completed before {}", deleted, cutoff);
         return deleted;
     }
 
     public void validateLeagueExists(String leagueId) {
-        if (leagueId != null && !leagueId.isBlank() && !leagueRepository.existsById(leagueId.trim())) {
-            throw AppException.badRequest("League not found: " + leagueId.trim());
+        if (leagueId != null && !leagueId.isBlank()) {
+            String trimmed = leagueId.trim();
+            League league = leagueRepository.findById(trimmed)
+                    .orElseThrow(() -> AppException.badRequest("League not found: " + trimmed));
+            if ("COMPLETED".equalsIgnoreCase(league.getStatus())) {
+                throw AppException.conflict("Cannot add matches to a completed league: " + trimmed);
+            }
         }
     }
 
     private LeagueStanding getOrCreateStanding(String leagueId, String teamName) {
         return standingRepository.findById(new LeagueStandingId(leagueId, teamName))
-                .orElseGet(() -> new LeagueStanding(leagueId, teamName));
+                .orElseGet(() -> standingRepository.findByLeagueId(leagueId).stream()
+                        .filter(s -> s.getTeamName().equalsIgnoreCase(teamName))
+                        .findFirst()
+                        .orElseGet(() -> new LeagueStanding(leagueId, teamName)));
     }
 
     private double calculatePct(int points, int matchesPlayed, int pointsWin) {

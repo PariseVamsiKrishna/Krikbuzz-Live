@@ -15,10 +15,10 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
@@ -44,12 +44,14 @@ public class BallCommentaryService {
     private final String model;
     private final String baseUrl;
     private final RestClient restClient;
+    private final TransactionTemplate writeTx;
 
     public BallCommentaryService(
             BallRepository ballRepository,
             SessionRegistry sessionRegistry,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper,
+            PlatformTransactionManager txManager,
             @Value("${app.llm.provider:groq}") String provider,
             @Value("${app.llm.api-key:}") String apiKey,
             @Value("${app.llm.model:}") String model,
@@ -60,6 +62,7 @@ public class BallCommentaryService {
         this.sessionRegistry = sessionRegistry;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
+        this.writeTx = new TransactionTemplate(txManager);
         this.provider = provider == null ? "groq" : provider.trim().toLowerCase(Locale.ROOT);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = resolveModel(this.provider, model);
@@ -88,7 +91,6 @@ public class BallCommentaryService {
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onBallRecorded(BallRecordedEvent event) {
         if (!event.generateAiCommentary()) {
             return;
@@ -102,25 +104,31 @@ public class BallCommentaryService {
             return;
         }
         // Save free-tier LLM quota when nobody is watching live; still attach crisp deterministic commentary
+        // Runs outside any DB transaction so Hikari connections are never held during LLM calls
         boolean callLlm = !apiKey.isEmpty() && sessionRegistry.getActiveSubscriberCount(event.matchId()) > 0;
         String line = generateForBall(ball, callLlm);
-        ball.setAiCommentary(line);
-        ballRepository.save(ball);
-        eventPublisher.publishEvent(new CommentaryUpdatedEvent(event.matchId(), event.seq(), line, "ai"));
+        writeTx.executeWithoutResult(status -> {
+            // Only persist if commentary is still blank so concurrent admin edits are never overwritten
+            if (ballRepository.setAiCommentaryIfBlank(event.matchId(), event.seq(), line) == 1) {
+                eventPublisher.publishEvent(new CommentaryUpdatedEvent(event.matchId(), event.seq(), line, "ai"));
+            }
+        });
     }
 
     public String generateForBall(Ball ball, boolean allowLlm) {
         if (allowLlm && !apiKey.isEmpty()) {
             try {
                 Map<String, Object> facts = new LinkedHashMap<>();
-                facts.put("over", ball.getOverNumber() + "." + ball.getBallInOver());
+                facts.put("over", (ball.getOverNumber() - 1) + "." + ball.getBallInOver());
                 facts.put("batter", ball.getBatterName());
+                if (ball.getNonStriker() != null) facts.put("nonStriker", ball.getNonStriker());
                 facts.put("bowler", ball.getBowlerName());
                 facts.put("runsBatter", ball.getRunsBatter());
                 facts.put("runsExtras", ball.getRunsExtras());
                 facts.put("extraType", ball.getExtraType());
                 facts.put("isWicket", ball.isWicket());
                 facts.put("wicketType", ball.getWicketType());
+                if (ball.getPlayerOut() != null) facts.put("playerOut", ball.getPlayerOut());
                 String url = baseUrl.endsWith("/chat/completions")
                         ? baseUrl
                         : (baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl) + "/chat/completions";
@@ -157,7 +165,11 @@ public class BallCommentaryService {
     private String fallbackTemplate(Ball b) {
         if (b.isWicket()) {
             String w = b.getWicketType() == null ? "out" : b.getWicketType().replace('_', ' ').toLowerCase(Locale.ROOT);
-            return "WICKET! " + b.getBowlerName() + " strikes — " + b.getBatterName() + " dismissed (" + w + ")!";
+            String outName = (b.getPlayerOut() != null && !b.getPlayerOut().isBlank()) ? b.getPlayerOut() : b.getBatterName();
+            if ("RUN_OUT".equalsIgnoreCase(b.getWicketType())) {
+                return "WICKET! " + outName + " is run out!";
+            }
+            return "WICKET! " + b.getBowlerName() + " strikes — " + outName + " dismissed (" + w + ")!";
         }
         if ("WIDE".equalsIgnoreCase(b.getExtraType())) {
             return "Wide ball from " + b.getBowlerName() + "; extra run added to the total.";

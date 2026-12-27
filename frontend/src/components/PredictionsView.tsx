@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Lock, Target, Trophy } from "lucide-react";
 import { ApiClientError } from "@/lib/api";
@@ -53,9 +53,13 @@ export function PredictionsView({
   const hasNextOver = targetOver <= maxOvers;
 
   const existingForTarget = myPredictions.find(
-    (p) => p.innings === currentInnings && p.over === targetOver && !p.scored
+    (p) => p.innings === currentInnings && p.over === targetOver
   );
   const canPredict = isMatchLive && hasNextOver && !existingForTarget && !submitting;
+
+  useEffect(() => {
+    setFeedback(null);
+  }, [match?.id, currentInnings, currentOver]);
 
   async function handlePick(bucket: "0-5" | "6-10" | "11+") {
     if (!isMockMode && (!token || !user)) {
@@ -100,7 +104,7 @@ export function PredictionsView({
                   Live Over Prediction
                 </div>
                 <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                  Predict Over {targetOver}
+                  {hasNextOver ? `Predict Over ${targetOver}` : "Predictions Closed"}
                   <span className="ml-2 text-sm font-normal text-zinc-400">
                     Innings {currentInnings}
                   </span>

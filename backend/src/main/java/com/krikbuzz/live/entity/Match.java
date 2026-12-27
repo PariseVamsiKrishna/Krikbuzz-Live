@@ -39,10 +39,10 @@ public class Match {
     @Column(name = "overs_per_innings", nullable = false)
     private int oversPerInnings = 5;
 
-    @Column(name = "batting_team", length = 64)
+    @Column(name = "batting_team", length = 80)
     private String battingTeam;
 
-    @Column(name = "bowling_team", length = 64)
+    @Column(name = "bowling_team", length = 80)
     private String bowlingTeam;
 
     @Column(nullable = false, length = 16)

@@ -71,6 +71,8 @@ export function HomeSidebar({
       className="relative"
       onMouseEnter={() => setHovered(id)}
       onMouseLeave={() => setHovered(null)}
+      onFocus={() => setHovered(id)}
+      onBlur={() => setHovered(null)}
     >
       {isActive && (
         <motion.span

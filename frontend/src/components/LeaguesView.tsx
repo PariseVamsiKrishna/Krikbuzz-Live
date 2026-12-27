@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -62,6 +62,8 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
   // Country flag modal opened when user clicks any country name
   const [flagTeam, setFlagTeam] = useState<{ team: string; standing?: LeagueStanding } | null>(null);
 
+  const detailReqRef = useRef(0);
+
   const loadLeagues = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -81,10 +83,12 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
   }, []);
 
   const loadDetail = useCallback(async (id: string) => {
+    const reqId = ++detailReqRef.current;
     setDetailLoading(true);
     setError(null);
     if (FORCE_MOCK_MODE) {
       const found = SAMPLE_MOCK_LEAGUES.find((l) => l.id === id) || SAMPLE_MOCK_LEAGUES[0];
+      if (detailReqRef.current !== reqId) return;
       setDetail({
         league: found,
         standings: SAMPLE_MOCK_STANDINGS,
@@ -95,11 +99,13 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
     }
     try {
       const res = await api.getLeagueDetail(id);
+      if (detailReqRef.current !== reqId) return;
       setDetail(res);
     } catch (err) {
+      if (detailReqRef.current !== reqId) return;
       setError(err instanceof ApiClientError ? err.message : "Could not load league details");
     } finally {
-      setDetailLoading(false);
+      if (detailReqRef.current === reqId) setDetailLoading(false);
     }
   }, [availableMatches]);
 
@@ -110,6 +116,15 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
   useEffect(() => {
     if (selectedId) loadDetail(selectedId);
   }, [selectedId, loadDetail]);
+
+  useEffect(() => {
+    if (!flagTeam) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFlagTeam(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [flagTeam]);
 
   return (
     <div className="space-y-4">
@@ -251,7 +266,7 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
                             {m.status}
                           </span>
                           <span className="tabular-nums text-[10px] text-zinc-500">
-                            T{m.oversPerInnings ?? 5}
+                            {detail.league.format === "WTC" ? "WTC" : `T${m.oversPerInnings ?? 5}`}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-white">
@@ -273,9 +288,20 @@ export function LeaguesView({ availableMatches, onSelectMatch }: LeaguesViewProp
                             {m.teamB}
                           </button>
                         </div>
-                        <p className="tabular-nums mt-1.5 text-xs text-zinc-400">
-                          {m.scorecard.runs}/{m.scorecard.wickets} ({m.scorecard.overs} ov)
-                        </p>
+                        {m.status === "UPCOMING" ? (
+                          <p className="mt-1.5 text-xs text-amber-200/80">
+                            {m.scheduledAt
+                              ? `Starts ${new Date(m.scheduledAt).toLocaleString(undefined, {
+                                  dateStyle: "medium",
+                                  timeStyle: "short",
+                                })}`
+                              : m.tossInfo || "Starting soon"}
+                          </p>
+                        ) : (
+                          <p className="tabular-nums mt-1.5 text-xs text-zinc-400">
+                            {m.scorecard.runs}/{m.scorecard.wickets} ({m.scorecard.overs} ov)
+                          </p>
+                        )}
                         {m.result && (
                           <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
                             <CheckCircle2 className="h-3 w-3" />

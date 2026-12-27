@@ -83,13 +83,11 @@ public class RateLimitService {
 
     private RateLimitResult checkLocal(String key, long now) {
         if (localWindows.size() > 500) {
-            localWindows.entrySet().removeIf(entry -> {
-                Deque<Long> q = entry.getValue();
-                synchronized (q) {
-                    prune(q, now);
-                    return q.isEmpty();
-                }
-            });
+            // Mutate deques strictly inside per-key computeIfPresent so bin locks serialize every access
+            localWindows.forEachKey(1, k -> localWindows.computeIfPresent(k, (ignored, q) -> {
+                prune(q, now);
+                return q.isEmpty() ? null : q;
+            }));
         }
         final RateLimitResult[] result = new RateLimitResult[1];
         localWindows.compute(key, (k, existing) -> {

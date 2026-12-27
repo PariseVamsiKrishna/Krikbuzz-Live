@@ -7,12 +7,14 @@ import com.krikbuzz.live.entity.Match;
 import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.security.JwtService;
+import com.krikbuzz.live.service.RateLimitService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -46,6 +48,9 @@ class BackendBugFixesTest {
 
     @Autowired
     private BallRepository ballRepository;
+
+    @Autowired
+    private TransactionTemplate txTemplate;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -194,5 +199,51 @@ class BackendBugFixesTest {
                 send("GET", "/api/matches/" + matchId + "/stats", null, null).body())
                 .get("highlightsByCategory").get("catchOuts");
         assertEquals(10, catchOuts.size());
+    }
+
+    @Test
+    void validatesBallInputsTeamWidthsEmailLengthOverLabelsAndPreservesAdminCommentary() throws Exception {
+        String adminToken = loginAdmin();
+
+        // >255-char email rejected with 400 (not 409)
+        String longEmail = "a".repeat(250) + "@test.com";
+        assertEquals(400, send("POST", "/api/auth/signup", null,
+                Map.of("email", longEmail, "password", "Password123!", "name", "Long")).statusCode());
+
+        // 70-char team name succeeds after V8 widens batting_team/bowling_team to VARCHAR(80)
+        String longTeamA = "A".repeat(70);
+        String matchId = "val-" + UUID.randomUUID().toString().substring(0, 8);
+        assertEquals(201, send("POST", "/api/admin/matches", adminToken, Map.of(
+                "id", matchId, "teamA", longTeamA, "teamB", "Team B",
+                "battingFirst", longTeamA, "oversPerInnings", 2, "mode", "MANUAL", "status", "LIVE"
+        )).statusCode());
+
+        // Invalid extraType and batter runs on WIDE rejected with 400
+        assertEquals(400, send("POST", "/api/matches/" + matchId + "/simulate", adminToken,
+                Map.of("runsBatter", 0, "extraType", "WD", "isWicket", false)).statusCode());
+        assertEquals(400, send("POST", "/api/matches/" + matchId + "/simulate", adminToken,
+                Map.of("runsBatter", 4, "extraType", "WIDE", "isWicket", false)).statusCode());
+
+        // Valid opening ball gets over label "0.1" (not "1.1") in AskMatchService fallback
+        assertEquals(201, send("POST", "/api/matches/" + matchId + "/simulate", adminToken,
+                Map.of("runsBatter", 1, "extraType", "NONE", "isWicket", false, "generateAiCommentary", false)).statusCode());
+        String recent = objectMapper.readTree(send("POST", "/api/matches/" + matchId + "/ask", adminToken,
+                Map.of("question", "What happened on the last ball?")).body()).get("answer").asText();
+        assertTrue(recent.contains("0.1"), recent);
+        assertFalse(recent.contains("1.1"), recent);
+
+        // Conditional AI commentary update must not overwrite existing admin commentary
+        assertEquals(200, send("PATCH", "/api/admin/matches/" + matchId + "/balls/1/commentary", adminToken,
+                Map.of("commentary", "Admin live line")).statusCode());
+        int updated = txTemplate.execute(s ->
+                ballRepository.setAiCommentaryIfBlank(matchId, 1, "Late AI line"));
+        assertEquals(0, updated);
+        assertEquals("Admin live line", ballRepository.findByMatchIdAndSeq(matchId, 1).orElseThrow().getAiCommentary());
+
+        // Local RateLimitService handles >500 keys concurrently without throwing
+        RateLimitService rl = new RateLimitService(null, false);
+        for (int i = 0; i < 600; i++) {
+            assertTrue(rl.checkChatLimit(matchId, UUID.randomUUID()).allowed());
+        }
     }
 }

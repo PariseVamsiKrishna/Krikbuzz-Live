@@ -2,11 +2,13 @@ package com.krikbuzz.live.simulator;
 
 import com.krikbuzz.live.dto.SimulateBallRequest;
 import com.krikbuzz.live.entity.Ball;
+import com.krikbuzz.live.exception.AppException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.Set;
 
 @Component
 public class CricketStateMachine {
@@ -25,6 +27,7 @@ public class CricketStateMachine {
             "M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "G. Maxwell"
     );
     private static final String[] WICKET_TYPES = {"CAUGHT", "BOWLED", "LBW", "CAUGHT_BEHIND", "RUN_OUT"};
+    private static final Set<String> VALID_EXTRA_TYPES = Set.of("NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE");
 
     private final Random random = new Random();
 
@@ -46,18 +49,67 @@ public class CricketStateMachine {
             List<String> battingSquad,
             List<String> bowlingSquad
     ) {
+        return resolve(req, innings, overNumber, inningsBalls, battingSquad, bowlingSquad, innings == 1);
+    }
+
+    public DeliveryOutcome resolve(
+            SimulateBallRequest req,
+            int innings,
+            int overNumber,
+            List<Ball> inningsBalls,
+            List<String> battingSquad,
+            List<String> bowlingSquad,
+            boolean battingIsTeamA
+    ) {
         List<String> batters = (battingSquad != null && !battingSquad.isEmpty())
                 ? battingSquad
-                : (innings == 1 ? DEFAULT_TEAM_A_BATTERS : DEFAULT_TEAM_B_BATTERS);
+                : (battingIsTeamA ? DEFAULT_TEAM_A_BATTERS : DEFAULT_TEAM_B_BATTERS);
         List<String> bowlers = (bowlingSquad != null && !bowlingSquad.isEmpty())
                 ? bowlingSquad
-                : (innings == 1 ? DEFAULT_TEAM_B_BOWLERS : DEFAULT_TEAM_A_BOWLERS);
+                : (battingIsTeamA ? DEFAULT_TEAM_B_BOWLERS : DEFAULT_TEAM_A_BOWLERS);
 
-        int wickets = 0;
+        // Track active batters and strike rotation from recorded innings balls
+        java.util.Set<String> dismissed = new java.util.HashSet<>();
+        String striker = batters.get(0);
+        String nonStriker = batters.size() > 1 ? batters.get(1) : batters.get(0);
+        int nextIdx = Math.min(2, batters.size());
         for (Ball b : inningsBalls) {
-            if (b.isWicket()) wickets++;
+            striker = b.getBatterName();
+            if (b.getNonStriker() != null && !b.getNonStriker().isBlank()) {
+                nonStriker = b.getNonStriker();
+            }
+            if (b.isWicket()) {
+                String out = (b.getPlayerOut() != null && !b.getPlayerOut().isBlank())
+                        ? b.getPlayerOut() : b.getBatterName();
+                dismissed.add(out.toLowerCase(Locale.ROOT));
+                String replacement = null;
+                while (nextIdx < batters.size()) {
+                    String candidate = batters.get(nextIdx++);
+                    if (!dismissed.contains(candidate.toLowerCase(Locale.ROOT))
+                            && !candidate.equalsIgnoreCase(striker)
+                            && !candidate.equalsIgnoreCase(nonStriker)) {
+                        replacement = candidate;
+                        break;
+                    }
+                }
+                if (replacement != null) {
+                    if (out.equalsIgnoreCase(nonStriker)) nonStriker = replacement;
+                    else striker = replacement;
+                }
+            }
+            int runRuns = "WIDE".equalsIgnoreCase(b.getExtraType())
+                    ? Math.max(0, b.getRunsExtras() - 1)
+                    : ("BYE".equalsIgnoreCase(b.getExtraType()) || "LEG_BYE".equalsIgnoreCase(b.getExtraType()))
+                    ? b.getRunsExtras()
+                    : b.getRunsBatter();
+            boolean overEnd = b.isLegal() && b.getBallInOver() == 6;
+            if ((runRuns % 2 == 1) != overEnd) {
+                String tmp = striker;
+                striker = nonStriker;
+                nonStriker = tmp;
+            }
         }
-        String defaultBatter = batters.get(Math.min(wickets, batters.size() - 1));
+        String defaultBatter = striker;
         String defaultBowler = bowlers.get((Math.max(overNumber, 1) - 1) % bowlers.size());
 
         if (req == null || (req.runsBatter() == null && req.runsExtras() == null
@@ -73,7 +125,13 @@ public class CricketStateMachine {
 
         String extraType = (req.extraType() == null || req.extraType().isBlank())
                 ? "NONE" : req.extraType().trim().toUpperCase(Locale.ROOT);
+        if (!VALID_EXTRA_TYPES.contains(extraType)) {
+            throw AppException.badRequest("extraType must be NONE, WIDE, NO_BALL, BYE, or LEG_BYE");
+        }
         int runsBatter = req.runsBatter() == null ? 0 : Math.max(0, req.runsBatter());
+        if (runsBatter > 0 && ("WIDE".equals(extraType) || "BYE".equals(extraType) || "LEG_BYE".equals(extraType))) {
+            throw AppException.badRequest("runsBatter must be 0 for " + extraType);
+        }
         int runsExtras = req.runsExtras() != null
                 ? Math.max(0, req.runsExtras())
                 : (("WIDE".equals(extraType) || "NO_BALL".equals(extraType)) ? 1 : 0);
@@ -83,8 +141,20 @@ public class CricketStateMachine {
                         ? req.wicketType().trim().toUpperCase(Locale.ROOT)
                         : "CAUGHT")
                 : null;
+        if (wicketType != null && wicketType.length() > 32) {
+            throw AppException.badRequest("wicketType must be 32 characters or fewer");
+        }
         String batter = (req.batterName() != null && !req.batterName().isBlank()) ? req.batterName().trim() : defaultBatter;
         String bowler = (req.bowlerName() != null && !req.bowlerName().isBlank()) ? req.bowlerName().trim() : defaultBowler;
+        if (batter.length() > 64 || bowler.length() > 64) {
+            throw AppException.badRequest("Player names must be 64 characters or fewer");
+        }
+        if (req.nonStriker() != null && req.nonStriker().trim().length() > 64) {
+            throw AppException.badRequest("nonStriker must be 64 characters or fewer");
+        }
+        if (req.playerOut() != null && req.playerOut().trim().length() > 64) {
+            throw AppException.badRequest("playerOut must be 64 characters or fewer");
+        }
 
         return new DeliveryOutcome(runsBatter, runsExtras, extraType, isWicket, wicketType, batter, bowler);
     }

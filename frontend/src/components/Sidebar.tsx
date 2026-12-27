@@ -33,6 +33,7 @@ interface SidebarProps {
   user: User | null;
   isAdmin?: boolean;
   isLive?: boolean;
+  hasMatch?: boolean;
   onOpenAuth: () => void;
   onOpenSearch: () => void;
 }
@@ -57,6 +58,7 @@ export function Sidebar({
   user,
   isAdmin = false,
   isLive = true,
+  hasMatch = true,
   onOpenAuth,
   onOpenSearch,
 }: SidebarProps) {
@@ -75,7 +77,7 @@ export function Sidebar({
       id: "live",
       label: "Live",
       icon: Activity,
-      badge: isLive ? `O${openOver}` : undefined,
+      badge: isLive && openOver > 0 ? `O${openOver}` : undefined,
       hasSubmenu: true,
     },
     { id: "scorecard", label: "Scorecard", icon: ClipboardList },
@@ -111,12 +113,15 @@ export function Sidebar({
     isActive: boolean
   ) => {
     const Icon = item.icon;
+    const disabled = !hasMatch && item.id !== "home" && item.id !== "admin";
     return (
       <div
         key={item.id}
         className="relative"
         onMouseEnter={() => setHoveredItem(item.id)}
         onMouseLeave={() => setHoveredItem(null)}
+        onFocus={() => setHoveredItem(item.id)}
+        onBlur={() => setHoveredItem(null)}
       >
         {/* Signature luminous thin white left-edge indicator */}
         {isActive && (
@@ -129,6 +134,7 @@ export function Sidebar({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() => {
             if (item.hasSubmenu && !collapsed && activeView === "live") {
               setFeedOpen((o) => !o);
@@ -139,7 +145,7 @@ export function Sidebar({
           }}
           aria-label={collapsed ? item.label : undefined}
           aria-current={isActive ? "page" : undefined}
-          className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline-2 focus-visible:outline-white/70 ${
+          className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline-2 focus-visible:outline-white/70 disabled:cursor-not-allowed disabled:opacity-40 ${
             collapsed ? "justify-center px-0 py-3" : "justify-between px-3.5 py-2.5"
           } ${
             isActive
@@ -320,7 +326,7 @@ export function Sidebar({
       </button>
 
       {/* Navigation Groups */}
-      <nav aria-label="Primary navigation" className="flex-1 space-y-5 overflow-visible pr-0.5">
+      <nav aria-label="Primary navigation" className={`flex-1 space-y-5 pr-0.5 ${collapsed ? "overflow-visible" : "overflow-y-auto"}`}>
         <div>
           {!collapsed && (
             <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">

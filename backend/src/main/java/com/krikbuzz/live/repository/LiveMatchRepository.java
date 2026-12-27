@@ -6,5 +6,5 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface LiveMatchRepository extends JpaRepository<LiveMatch, String> {
-    Page<LiveMatch> findAllByOrderByUpdatedAtDesc(Pageable pageable);
+    Page<LiveMatch> findAllByOrderByUpdatedAtDescMatchIdAsc(Pageable pageable);
 }

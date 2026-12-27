@@ -119,7 +119,7 @@ class AdminMatchContractTest {
                 Map.entry("teamASquad", List.of("R. Sharma", "V. Kohli", "S. Yadav")),
                 Map.entry("teamBSquad", List.of("B. Azam", "M. Rizwan", "S. Afridi")),
                 Map.entry("teamARoles", Map.of("R. Sharma", "BATTER", "V. Kohli", "BATTER", "S. Yadav", "ALL_ROUNDER")),
-                Map.entry("teamBRoles", Map.of("B. Azam", "BATTER", "M. Rizwan", "BATTER", "S. Afridi", "BOWLER"))
+                Map.entry("teamBRoles", Map.of("B. Azam", "BATTER", "M. Rizwan", "WICKET_KEEPER", "S. Afridi", "BOWLER"))
         );
         ResponseEntity<String> createRes = restTemplate.exchange(
                 "/api/admin/matches", HttpMethod.POST,
@@ -133,6 +133,7 @@ class AdminMatchContractTest {
         assertTrue(createdMatch.get("simulatorPaused").asBoolean());
         assertEquals("2026-12-22T14:00:00Z", createdMatch.get("scheduledAt").asText());
         assertEquals("BOWLER", createdMatch.get("teamBRoles").get("S. Afridi").asText());
+        assertEquals("WICKET_KEEPER", createdMatch.get("teamBRoles").get("M. Rizwan").asText());
 
         // Toss update before balls are bowled switches battingFirst cleanly
         HttpResponse<String> tossRes = patchJson("/api/admin/matches/test-final", adminToken,

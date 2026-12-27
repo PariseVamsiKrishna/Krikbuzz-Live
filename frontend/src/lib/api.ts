@@ -85,6 +85,9 @@ async function request<T>(
         const hdr = res.headers.get("Retry-After");
         if (hdr && /^\d+$/.test(hdr)) retryAfterSeconds = Number(hdr);
       }
+      if (res.status === 401 && token && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+        window.dispatchEvent(new Event("krikbuzz:unauthorized"));
+      }
       throw new ApiClientError(res.status, message, reason, retryAfterSeconds);
     }
     return res.json();
@@ -134,7 +137,7 @@ export const api = {
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(
-      `/api/matches/${matchId}/leaderboard`
+      `/api/matches/${encodeURIComponent(matchId)}/leaderboard`
     ),
 
   getChat: (matchId: string) =>
@@ -155,14 +158,14 @@ export const api = {
     token: string
   ) =>
     request<{ prediction: Prediction }>(
-      `/api/matches/${matchId}/predictions`,
+      `/api/matches/${encodeURIComponent(matchId)}/predictions`,
       { method: "POST", body: JSON.stringify(payload) },
       token
     ),
 
   getMyPredictions: (matchId: string, token: string) =>
     request<{ predictions: Prediction[] }>(
-      `/api/matches/${matchId}/predictions/me`,
+      `/api/matches/${encodeURIComponent(matchId)}/predictions/me`,
       {},
       token
     ),
@@ -174,14 +177,14 @@ export const api = {
     matchContext?: MatchContextPayload
   ) =>
     request<{ answer: string }>(
-      `/api/matches/${matchId}/ask`,
+      `/api/matches/${encodeURIComponent(matchId)}/ask`,
       { method: "POST", body: JSON.stringify({ question, matchContext }) },
       token
     ),
 
   simulateBall: (matchId: string, token: string, body?: SimulateBallPayload) =>
     request<{ ball: Ball; scorecard?: Scorecard }>(
-      `/api/matches/${matchId}/simulate`,
+      `/api/matches/${encodeURIComponent(matchId)}/simulate`,
       { method: "POST", body: JSON.stringify(body || {}) },
       token
     ),

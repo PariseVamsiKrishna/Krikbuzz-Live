@@ -70,10 +70,20 @@ public class MatchStatusSyncService {
         if ("COMPLETED".equals(status)) {
             upcomingRepo.deleteById(id);
             liveRepo.deleteById(id);
+            Instant completedAt = completedRepo.findById(id)
+                    .map(CompletedMatch::getCompletedAt)
+                    .orElse(now);
+            ScorecardDto completedSc = sc;
+            if (sc.innings() == 2 && sc.legalBalls() == 0 && sc.runs() == 0 && sc.wickets() == 0) {
+                completedSc = matchService.getMatchFullStats(id).innings().stream()
+                        .findFirst()
+                        .map(i -> i.scorecard())
+                        .orElse(sc);
+            }
             completedRepo.save(new CompletedMatch(
                     id, match.getTeamA(), match.getTeamB(), match.getVenue(),
                     match.getOversPerInnings(), match.getTossInfo(), dto.result(),
-                    sc.runs(), sc.wickets(), sc.overs(), sc.runRate(), now
+                    completedSc.runs(), completedSc.wickets(), completedSc.overs(), completedSc.runRate(), completedAt
             ));
             return;
         }
@@ -113,7 +123,7 @@ public class MatchStatusSyncService {
                 hasPrev = p.hasPrevious();
             }
             case "live" -> {
-                Page<LiveMatch> p = liveRepo.findAllByOrderByUpdatedAtDesc(pageable);
+                Page<LiveMatch> p = liveRepo.findAllByOrderByUpdatedAtDescMatchIdAsc(pageable);
                 ids = p.getContent().stream().map(LiveMatch::getMatchId).toList();
                 totalElements = p.getTotalElements();
                 totalPages = p.getTotalPages();
@@ -121,7 +131,7 @@ public class MatchStatusSyncService {
                 hasPrev = p.hasPrevious();
             }
             case "completed" -> {
-                Page<CompletedMatch> p = completedRepo.findAllByOrderByCompletedAtDesc(pageable);
+                Page<CompletedMatch> p = completedRepo.findAllByOrderByCompletedAtDescMatchIdAsc(pageable);
                 ids = p.getContent().stream().map(CompletedMatch::getMatchId).toList();
                 totalElements = p.getTotalElements();
                 totalPages = p.getTotalPages();

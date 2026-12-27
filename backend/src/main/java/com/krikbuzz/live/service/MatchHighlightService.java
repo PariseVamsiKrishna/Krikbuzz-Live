@@ -114,7 +114,7 @@ public class MatchHighlightService {
                     ball.getMatchId(), ball.getMatchCycle(), ball.getInnings(), ball.getSeq(),
                     ball.getOverNumber(), ball.getBallInOver(), TYPE_FOUR,
                     ball.getBatterName(), ball.getBowlerName(), null, 4,
-                    overLabel + " — FOUR by " + ball.getBatterName() + " off " + ball.getBowlerName(),
+                    truncate(overLabel + " — FOUR by " + ball.getBatterName() + " off " + ball.getBowlerName(), 200),
                     ts
             ));
         } else if (ball.getRunsBatter() == 6) {
@@ -122,7 +122,7 @@ public class MatchHighlightService {
                     ball.getMatchId(), ball.getMatchCycle(), ball.getInnings(), ball.getSeq(),
                     ball.getOverNumber(), ball.getBallInOver(), TYPE_SIX,
                     ball.getBatterName(), ball.getBowlerName(), null, 6,
-                    overLabel + " — SIX by " + ball.getBatterName() + " off " + ball.getBowlerName(),
+                    truncate(overLabel + " — SIX by " + ball.getBatterName() + " off " + ball.getBowlerName(), 200),
                     ts
             ));
         }
@@ -133,7 +133,7 @@ public class MatchHighlightService {
                     ball.getMatchId(), ball.getMatchCycle(), ball.getInnings(), ball.getSeq(),
                     ball.getOverNumber(), ball.getBallInOver(), TYPE_HALF_CENTURY,
                     ball.getBatterName(), ball.getBowlerName(), null, batterRunsAfter,
-                    overLabel + " — FIFTY! " + ball.getBatterName() + " reaches " + batterRunsAfter + " runs",
+                    truncate(overLabel + " — FIFTY! " + ball.getBatterName() + " reaches " + batterRunsAfter + " runs", 200),
                     ts
             ));
         }
@@ -142,7 +142,7 @@ public class MatchHighlightService {
                     ball.getMatchId(), ball.getMatchCycle(), ball.getInnings(), ball.getSeq(),
                     ball.getOverNumber(), ball.getBallInOver(), TYPE_CENTURY,
                     ball.getBatterName(), ball.getBowlerName(), null, batterRunsAfter,
-                    overLabel + " — CENTURY! " + ball.getBatterName() + " reaches " + batterRunsAfter + " runs",
+                    truncate(overLabel + " — CENTURY! " + ball.getBatterName() + " reaches " + batterRunsAfter + " runs", 200),
                     ts
             ));
         }
@@ -162,13 +162,17 @@ public class MatchHighlightService {
                     ball.getOverNumber(), ball.getBallInOver(),
                     isCatch ? TYPE_CATCH_OUT : TYPE_WICKET,
                     outName, ball.getBowlerName(), wicketType, 0,
-                    overLabel + " — " + (isCatch ? "CAUGHT OUT! " : "OUT! ")
+                    truncate(overLabel + " — " + (isCatch ? "CAUGHT OUT! " : "OUT! ")
                             + outName + " (" + wicketType.replace("_", " ").toLowerCase(Locale.ROOT)
-                            + ") b " + ball.getBowlerName(),
+                            + ") b " + ball.getBowlerName(), 200),
                     ts
             ));
         }
 
         return items;
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
     }
 }

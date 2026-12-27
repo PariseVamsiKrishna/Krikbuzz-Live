@@ -7,6 +7,7 @@ public record InningsFullStatsDto(
         int extras,
         int fours,
         int sixes,
+        int dotBalls,
         List<OverSummaryDto> overSummaries,
         List<MatchHighlightDto> highlights
 ) {}

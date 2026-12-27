@@ -41,6 +41,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -211,7 +212,11 @@ class WebSocketBehaviorTest {
         MatchRepository matchRepository = (MatchRepository) Proxy.newProxyInstance(
                 MatchRepository.class.getClassLoader(),
                 new Class<?>[]{MatchRepository.class},
-                (proxy, method, args) -> "existsById".equals(method.getName()) ? false : null
+                (proxy, method, args) -> {
+                    if ("existsById".equals(method.getName())) return false;
+                    if ("findById".equals(method.getName())) return Optional.empty();
+                    return null;
+                }
         );
         BallReplayCache replayCache = new BallReplayCache(objectMapper);
         BallEventBroadcastListener listener = new BallEventBroadcastListener(new LocalRealtimeEventBus(registry), replayCache, objectMapper);
@@ -269,6 +274,44 @@ class WebSocketBehaviorTest {
         assertTrue(strict.beforeHandshake(
                 new ServletServerHttpRequest(okReq), new ServletServerHttpResponse(okRes), null, okAttrs));
         assertEquals(userId, okAttrs.get(WsAuthHandshakeInterceptor.USER_ID_ATTR));
+    }
+
+    @Test
+    void concurrentRegisterUnregisterLeavesNoGhostOrZombieSessions() throws Exception {
+        SessionRegistry registry = new SessionRegistry();
+        try {
+            CountDownLatch done = new CountDownLatch(500);
+            for (int i = 0; i < 500; i++) {
+                String id = "race-" + i;
+                StubWebSocketSession raw = new StubWebSocketSession(id, URI.create("ws://localhost/ws?matchId=demo"));
+                BufferedWsSession bs = new BufferedWsSession(id, "demo", raw);
+                Thread.ofVirtual().start(() -> {
+                    registry.register("demo", bs);
+                    done.countDown();
+                });
+                Thread.ofVirtual().start(() -> registry.unregister(id));
+            }
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            for (int i = 0; i < 500; i++) {
+                registry.unregister("race-" + i);
+            }
+            assertEquals(0, registry.getActiveSubscriberCount("demo"));
+
+            CountDownLatch received = new CountDownLatch(1);
+            StubWebSocketSession probeRaw = new StubWebSocketSession("probe", URI.create("ws://localhost/ws?matchId=demo")) {
+                @Override
+                public void sendMessage(WebSocketMessage<?> message) {
+                    received.countDown();
+                }
+            };
+            BufferedWsSession probe = new BufferedWsSession("probe", "demo", probeRaw);
+            registry.register("demo", probe);
+            probe.drainAndGoLive(0, () -> registry.unregister("probe"));
+            registry.fanOut("demo", 1, new TextMessage("{\"seq\":1}"));
+            assertTrue(received.await(2, TimeUnit.SECONDS));
+        } finally {
+            registry.shutdown();
+        }
     }
 
     private static class StubWebSocketSession implements WebSocketSession {

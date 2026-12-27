@@ -71,10 +71,20 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
             }
         }
 
-        // 1. Check match exists (RAM fast-path skips DB when match is actively cached)
-        if (!replayCache.hasMatch(matchId) && !matchRepository.existsById(matchId)) {
-            safeClose(rawSession, MATCH_NOT_FOUND);
-            return;
+        // 1. Check match exists (RAM fast-path skips DB when match is cached or known to have 0 balls)
+        boolean knownEmpty = replayCache.isKnownEmpty(matchId);
+        boolean hasCachedBalls = replayCache.hasMatch(matchId);
+        Match coldMatch = null;
+        if (!hasCachedBalls && !knownEmpty) {
+            coldMatch = matchRepository.findById(matchId).orElse(null);
+            if (coldMatch == null) {
+                safeClose(rawSession, MATCH_NOT_FOUND);
+                return;
+            }
+            if (coldMatch.getLastSeq() == 0) {
+                replayCache.markKnownEmpty(matchId);
+                knownEmpty = true;
+            }
         }
 
         // 2. Wrap for thread-safe bounded sends and register in BUFFERING state BEFORE replaying balls
@@ -85,7 +95,7 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
         int lastSentSeq = since;
         boolean failed = false;
         try {
-            // 3. Serve missed balls from RAM cache first; fall back to PostgreSQL on cold miss/eviction
+            // 3. Serve missed balls from RAM cache first; skip DB on known 0-ball matches; else fall back to PostgreSQL
             List<BallReplayCache.CachedBall> cached = replayCache.getEntriesSince(matchId, since);
             if (cached != null) {
                 for (BallReplayCache.CachedBall entry : cached) {
@@ -95,13 +105,13 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
                     }
                     lastSentSeq = Math.max(lastSentSeq, entry.seq());
                 }
-            } else {
+            } else if (!knownEmpty) {
                 List<BallDto> missed = matchService.getBallsSince(matchId, since);
                 if (since == 0 && missed.size() > MAX_INITIAL_REPLAY) {
                     missed = missed.subList(missed.size() - MAX_INITIAL_REPLAY, missed.size());
                 }
 
-                Match match = matchRepository.findById(matchId).orElse(null);
+                Match match = coldMatch != null ? coldMatch : matchRepository.findById(matchId).orElse(null);
                 ScorecardDto latestScorecard = match != null ? matchService.toMatchDto(match).scorecard() : null;
                 for (BallDto ball : missed) {
                     ScorecardDto sc = (latestScorecard != null

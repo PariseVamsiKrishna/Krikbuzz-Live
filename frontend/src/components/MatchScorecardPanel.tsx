@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Award, CheckCircle2, Sparkles, Trophy } from "lucide-react";
-import { InningsFullStats, MatchFullStats, MatchHighlight } from "@/types/krikbuzz";
+import { InningsFullStats, InningsSummary, MatchFullStats, MatchHighlight } from "@/types/krikbuzz";
 
 type HighlightTab = "all" | "centuries" | "halfCenturies" | "catchOuts" | "wickets" | "boundaries";
 
@@ -95,7 +95,7 @@ function InningsCard({ inn, compact = false }: { inn: InningsFullStats; compact?
                       </span>
                       {bat.out && bat.wicketType && (
                         <span className="ml-1.5 text-[10px] uppercase text-zinc-500">
-                          {bat.wicketType.replace("_", " ")}
+                          {bat.wicketType.replaceAll("_", " ")}
                         </span>
                       )}
                       {bat.runs >= 100 ? (
@@ -190,7 +190,11 @@ function StateNotice({
       </div>
     );
   }
-  return null;
+  return (
+    <div className="glass-card rounded-[24px] p-8 text-center text-xs text-zinc-500">
+      No match stats available yet.
+    </div>
+  );
 }
 
 export function MatchScorecardPanel({
@@ -237,7 +241,8 @@ export function MatchHighlightsPanel({
   loading,
   error,
   onRetry,
-}: Omit<MatchScorecardPanelProps, "title" | "compact">) {
+  inningsSummaries = [],
+}: Omit<MatchScorecardPanelProps, "title" | "compact"> & { inningsSummaries?: InningsSummary[] }) {
   const [hlTab, setHlTab] = useState<HighlightTab>("all");
 
   if (!stats) {
@@ -257,7 +262,34 @@ export function MatchHighlightsPanel({
   };
 
   return (
-    <div className="glass-card rounded-[24px] p-4 sm:p-5">
+    <div className="space-y-4">
+      {inningsSummaries.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {inningsSummaries.map((sum) => (
+            <div
+              key={sum.innings}
+              className="glass-card rounded-[22px] border border-emerald-500/20 bg-emerald-500/[0.04] p-4 sm:p-5"
+            >
+              <div className="mb-2.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                Innings {sum.innings} · AI Summary
+              </div>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-zinc-200 sm:text-[13px]">
+                {sum.highlights.map((line, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <span className="tabular-nums mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 text-[10px] font-bold text-white">
+                      {i + 1}
+                    </span>
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="glass-card rounded-[24px] p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Award className="h-4 w-4 text-amber-300" />
@@ -325,6 +357,7 @@ export function MatchHighlightsPanel({
           })}
         </ul>
       )}
+      </div>
     </div>
   );
 }

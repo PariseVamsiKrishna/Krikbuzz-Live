@@ -24,6 +24,7 @@ public class DemoMatchSimulator {
     private final boolean enabled;
     private final boolean redisEnabled;
     private final String matchId;
+    private final long lockTtlMs;
     private final String instanceId = UUID.randomUUID().toString();
 
     public DemoMatchSimulator(
@@ -32,7 +33,8 @@ public class DemoMatchSimulator {
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             @Value("${app.simulator.enabled:true}") boolean enabled,
             @Value("${app.redis.enabled:true}") boolean redisEnabled,
-            @Value("${app.simulator.match-id:demo}") String matchId
+            @Value("${app.simulator.match-id:demo}") String matchId,
+            @Value("${app.simulator.rate-ms:3000}") long rateMs
     ) {
         this.ballIngestionService = ballIngestionService;
         this.matchRepository = matchRepository;
@@ -40,6 +42,7 @@ public class DemoMatchSimulator {
         this.enabled = enabled;
         this.redisEnabled = redisEnabled;
         this.matchId = matchId;
+        this.lockTtlMs = Math.max(500L, rateMs - 200L);
     }
 
     @Scheduled(fixedRateString = "${app.simulator.rate-ms:3000}", initialDelay = 3000)
@@ -52,7 +55,7 @@ public class DemoMatchSimulator {
             if (match == null
                     || match.isSimulatorPaused()
                     || "MANUAL".equalsIgnoreCase(match.getMode())
-                    || "COMPLETED".equalsIgnoreCase(match.getStatus())) {
+                    || !"LIVE".equalsIgnoreCase(match.getStatus())) {
                 return;
             }
             ballIngestionService.recordBall(matchId, null);
@@ -68,7 +71,7 @@ public class DemoMatchSimulator {
         try {
             String lockKey = "krikbuzz:sim:lock:" + matchId;
             Boolean acquired = redisTemplate.opsForValue()
-                    .setIfAbsent(lockKey, instanceId, Duration.ofMillis(2500));
+                    .setIfAbsent(lockKey, instanceId, Duration.ofMillis(lockTtlMs));
             return Boolean.TRUE.equals(acquired);
         } catch (Exception e) {
             // Fail closed when Redis is enabled so two instances cannot emit duplicate balls during an outage

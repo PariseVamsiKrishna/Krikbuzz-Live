@@ -3,8 +3,10 @@ package com.krikbuzz.live;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.entity.League;
+import com.krikbuzz.live.entity.LeagueStanding;
 import com.krikbuzz.live.repository.BallRepository;
 import com.krikbuzz.live.repository.LeagueRepository;
+import com.krikbuzz.live.repository.LeagueStandingRepository;
 import com.krikbuzz.live.repository.MatchRepository;
 import com.krikbuzz.live.service.LeagueService;
 import org.junit.jupiter.api.Test;
@@ -22,8 +24,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,6 +55,9 @@ class LeagueContractTest {
 
     @Autowired
     private LeagueRepository leagueRepository;
+
+    @Autowired
+    private LeagueStandingRepository standingRepository;
 
     @Autowired
     private MatchRepository matchRepository;
@@ -171,5 +182,100 @@ class LeagueContractTest {
         assertFalse(leagueRepository.existsById("wtc-test"));
         assertFalse(matchRepository.existsById("wtc-m1"));
         assertEquals(0, ballRepository.countByMatchId("wtc-m1"));
+    }
+
+    @Test
+    void sortsTiedPctByPointsDescAndSerializesConcurrentCompletionsAndSkipsReactivatedCleanup() throws Exception {
+        String adminToken = objectMapper.readTree(restTemplate.postForEntity(
+                "/api/auth/login",
+                Map.of("email", "admin@krikbuzz.live", "password", "AdminPassword123!"),
+                String.class).getBody()).get("token").asText();
+
+        // 1. Tied PCT (50.0%) must sort by points DESC, not points ASC
+        String sortLeagueId = "sort-" + UUID.randomUUID().toString().substring(0, 8);
+        assertEquals(HttpStatus.CREATED, restTemplate.exchange(
+                "/api/admin/leagues", HttpMethod.POST,
+                new HttpEntity<>(Map.of("id", sortLeagueId, "name", "Sort League", "format", "T20"), authHeaders(adminToken)),
+                String.class).getStatusCode());
+        LeagueStanding alpha = new LeagueStanding(sortLeagueId, "Alpha");
+        alpha.setMatchesPlayed(2);
+        alpha.setWon(1);
+        alpha.setLost(1);
+        alpha.setPoints(2);
+        alpha.setPct(50.0);
+        LeagueStanding beta = new LeagueStanding(sortLeagueId, "Beta");
+        beta.setMatchesPlayed(4);
+        beta.setWon(2);
+        beta.setLost(2);
+        beta.setPoints(4);
+        beta.setPct(50.0);
+        standingRepository.saveAll(List.of(alpha, beta));
+
+        JsonNode sorted = objectMapper.readTree(
+                restTemplate.getForEntity("/api/leagues/" + sortLeagueId, String.class).getBody()).get("standings");
+        assertEquals("Beta", sorted.get(0).get("team").asText());
+        assertEquals(4, sorted.get(0).get("points").asInt());
+        assertEquals("Alpha", sorted.get(1).get("team").asText());
+        assertEquals(2, sorted.get(1).get("points").asInt());
+
+        // 2. Concurrent match completions sharing a team must not lose updates or throw PK violations
+        String concLeagueId = "conc-" + UUID.randomUUID().toString().substring(0, 8);
+        assertEquals(HttpStatus.CREATED, restTemplate.exchange(
+                "/api/admin/leagues", HttpMethod.POST,
+                new HttpEntity<>(Map.of("id", concLeagueId, "name", "Concurrent League", "format", "T20"), authHeaders(adminToken)),
+                String.class).getStatusCode());
+        String m1 = "cm1-" + UUID.randomUUID().toString().substring(0, 6);
+        String m2 = "cm2-" + UUID.randomUUID().toString().substring(0, 6);
+        for (List<String> spec : List.of(List.of(m1, "Australia"), List.of(m2, "England"))) {
+            assertEquals(HttpStatus.CREATED, restTemplate.exchange(
+                    "/api/admin/matches", HttpMethod.POST,
+                    new HttpEntity<>(Map.of(
+                            "id", spec.get(0), "teamA", "India", "teamB", spec.get(1),
+                            "battingFirst", "India", "oversPerInnings", 2, "mode", "MANUAL", "leagueId", concLeagueId
+                    ), authHeaders(adminToken)), String.class).getStatusCode());
+        }
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> f1 = pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                return patchJson("/api/admin/matches/" + m1, adminToken,
+                        Map.of("status", "COMPLETED", "resultType", "NR")).statusCode();
+            });
+            Future<Integer> f2 = pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                return patchJson("/api/admin/matches/" + m2, adminToken,
+                        Map.of("status", "COMPLETED", "resultType", "NR")).statusCode();
+            });
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            go.countDown();
+            assertEquals(200, f1.get(10, TimeUnit.SECONDS));
+            assertEquals(200, f2.get(10, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+
+        JsonNode concStandings = objectMapper.readTree(
+                restTemplate.getForEntity("/api/leagues/" + concLeagueId, String.class).getBody()).get("standings");
+        JsonNode india = null;
+        for (JsonNode row : concStandings) {
+            if ("India".equals(row.get("team").asText())) india = row;
+        }
+        assertNotNull(india);
+        assertEquals(2, india.get("matches").asInt());
+        assertEquals(2, india.get("nr").asInt());
+        assertEquals(2, india.get("points").asInt());
+
+        // 3. Re-activated league with old completedAt is never deleted by cleanup
+        League activeOld = leagueRepository.findById(sortLeagueId).orElseThrow();
+        activeOld.setStatus("ACTIVE");
+        activeOld.setCompletedAt(Instant.now().minus(400, ChronoUnit.DAYS));
+        leagueRepository.save(activeOld);
+        leagueService.cleanupExpiredLeagues();
+        assertTrue(leagueRepository.existsById(sortLeagueId));
     }
 }

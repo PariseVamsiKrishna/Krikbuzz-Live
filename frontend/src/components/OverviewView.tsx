@@ -74,12 +74,12 @@ export function OverviewView({
   const fallbackOversStr = `${Math.floor(fallbackLegal / 6)}.${fallbackLegal % 6}`;
   const fallbackTeam =
     activeInningsNum === 1
-      ? match?.battingTeam && match.currentInnings === 1
-        ? match.battingTeam
-        : match?.teamA
-      : match?.bowlingTeam && match.currentInnings === 1
-      ? match.bowlingTeam
-      : scorecard?.battingTeam ?? match?.teamB;
+      ? match?.currentInnings === 1
+        ? match?.battingTeam ?? match?.teamA
+        : match?.bowlingTeam ?? match?.teamA
+      : match?.currentInnings === 2
+      ? scorecard?.battingTeam ?? match?.battingTeam ?? match?.teamB
+      : match?.bowlingTeam ?? match?.teamB;
 
   const displayScorecard = activeInnStats?.scorecard ?? (
     activeInningsNum === (scorecard?.innings ?? match?.currentInnings ?? 1)
@@ -137,7 +137,7 @@ export function OverviewView({
   const lastSix =
     activeInnStats || activeInningsNum !== (scorecard?.innings ?? 1)
       ? fallbackBalls.slice(-6)
-      : balls.slice(0, 6).reverse();
+      : balls.filter((b) => b.innings === activeInningsNum).slice(0, 6).reverse();
   const lastBall = lastSix[lastSix.length - 1];
 
   const oversPerInnings = fullStats?.oversPerInnings ?? match?.oversPerInnings ?? OVERS_PER_INNINGS;
@@ -200,7 +200,9 @@ export function OverviewView({
   const sixes = activeInnStats?.sixes ?? batters.reduce((s, b) => s + b.sixes, 0);
   const extras = activeInnStats?.extras ?? fallbackBalls.reduce((s, b) => s + b.runsExtras, 0);
   const highestOver = [...activeOverStats].sort((a, b) => b.runs - a.runs)[0];
-  const dotBalls = fallbackBalls.filter((b) => b.isLegal && b.totalRuns === 0).length;
+  const dotBalls = activeInnStats?.dotBalls ?? fallbackBalls.filter((b) => b.isLegal && b.totalRuns === 0).length;
+  const hasDotBallData = activeInnStats?.dotBalls !== undefined || fallbackBalls.length > 0;
+  void oversNumeric;
 
   return (
     <div className="space-y-4">
@@ -284,7 +286,7 @@ export function OverviewView({
           </div>
           <div className="flex items-baseline gap-2.5">
             <span className="tabular-nums text-[36px] leading-none font-bold tracking-tight text-white">
-              <AnimatedNumber value={oversNumeric} decimals={1} />
+              {oversStr}
             </span>
             <span className="tabular-nums rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
               CRR {crr.toFixed(2)}
@@ -303,19 +305,27 @@ export function OverviewView({
               <Flame className="h-4 w-4" strokeWidth={2.2} />
             </span>
             <span className="text-xs font-medium text-zinc-400">
-              {runsNeeded != null ? "Need to Win" : "Projected"}
+              {isCompleted ? "Result" : runsNeeded != null ? "Need to Win" : "Projected"}
             </span>
           </div>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="tabular-nums text-[36px] leading-none font-bold tracking-tight text-white">
-              <AnimatedNumber value={runsNeeded != null ? runsNeeded : projectedScore} />
-            </span>
-            {runsNeeded != null ? (
-              <span className="tabular-nums rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                {ballsLeft}b left
+            {isCompleted ? (
+              <span className="text-sm font-bold leading-snug text-emerald-300">
+                {fullStats?.result || match?.result || `${runs}/${wickets} (${oversStr})`}
               </span>
             ) : (
-              <span className="text-[11px] font-medium text-zinc-400">T{oversPerInnings} par</span>
+              <>
+                <span className="tabular-nums text-[36px] leading-none font-bold tracking-tight text-white">
+                  <AnimatedNumber value={runsNeeded != null ? runsNeeded : projectedScore} />
+                </span>
+                {runsNeeded != null ? (
+                  <span className="tabular-nums rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                    {ballsLeft}b left
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-zinc-400">T{oversPerInnings} par</span>
+                )}
+              </>
             )}
           </div>
           <div className="mt-2.5 flex items-center gap-1">
@@ -438,17 +448,23 @@ export function OverviewView({
               {points.map((p) => {
                 const isHovered = hoveredOver === p.over;
                 const hasWicket = p.wickets > 0;
+                const hitW = Math.min(40, Math.max(8, plotW / Math.max(1, points.length)));
                 return (
                   <g
                     key={p.over}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Over ${p.over}: ${p.runs} runs${p.wickets > 0 ? `, ${p.wickets} wicket${p.wickets > 1 ? "s" : ""}` : ""}`}
                     onMouseEnter={() => setHoveredOver(p.over)}
                     onMouseLeave={() => setHoveredOver(null)}
-                    className="cursor-pointer"
+                    onFocus={() => setHoveredOver(p.over)}
+                    onBlur={() => setHoveredOver(null)}
+                    className="cursor-pointer focus:outline-none"
                   >
                     <rect
-                      x={p.x - 20}
+                      x={p.x - hitW / 2}
                       y={padT}
-                      width={40}
+                      width={hitW}
                       height={plotH + padB}
                       fill="transparent"
                     />
@@ -617,8 +633,8 @@ export function OverviewView({
               },
               {
                 label: "Dot Balls",
-                value: fallbackBalls.length > 0 ? String(dotBalls) : "—",
-                sub: fallbackBalls.length > 0 ? `of ${fallbackBalls.filter((b) => b.isLegal).length} legal balls` : "Live window only",
+                value: hasDotBallData ? String(dotBalls) : "—",
+                sub: hasDotBallData ? `of ${legalBalls || fallbackBalls.filter((b) => b.isLegal).length} legal balls` : "Live window only",
               },
             ].map((item) => (
               <div

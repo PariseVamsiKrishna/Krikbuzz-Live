@@ -58,8 +58,9 @@ interface AdminStudioViewProps {
 
 const ROLE_OPTIONS: Array<{ value: PlayerRole; label: string; short: string; cls: string }> = [
   { value: "BATTER", label: "Batter", short: "BAT", cls: "border-sky-500/35 bg-sky-500/15 text-sky-300" },
-  { value: "BOWLER", label: "Bowler", short: "BWL", cls: "border-violet-500/35 bg-violet-500/15 text-violet-300" },
+  { value: "WICKET_KEEPER", label: "Wicket-Keeper", short: "WK", cls: "border-amber-500/35 bg-amber-500/15 text-amber-300" },
   { value: "ALL_ROUNDER", label: "All-Rounder", short: "AR", cls: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300" },
+  { value: "BOWLER", label: "Bowler", short: "BWL", cls: "border-violet-500/35 bg-violet-500/15 text-violet-300" },
 ];
 
 const SAMPLE_TEAM_A: SquadSlot[] = [
@@ -67,7 +68,7 @@ const SAMPLE_TEAM_A: SquadSlot[] = [
   { name: "Shubman Gill", role: "BATTER" },
   { name: "Virat Kohli", role: "BATTER" },
   { name: "Suryakumar Yadav", role: "BATTER" },
-  { name: "Rishabh Pant", role: "BATTER" },
+  { name: "Rishabh Pant", role: "WICKET_KEEPER" },
   { name: "Hardik Pandya", role: "ALL_ROUNDER" },
   { name: "Ravindra Jadeja", role: "ALL_ROUNDER" },
   { name: "Axar Patel", role: "ALL_ROUNDER" },
@@ -83,7 +84,7 @@ const SAMPLE_TEAM_B: SquadSlot[] = [
   { name: "Marnus Labuschagne", role: "BATTER" },
   { name: "Glenn Maxwell", role: "ALL_ROUNDER" },
   { name: "Marcus Stoinis", role: "ALL_ROUNDER" },
-  { name: "Josh Inglis", role: "BATTER" },
+  { name: "Josh Inglis", role: "WICKET_KEEPER" },
   { name: "Pat Cummins", role: "BOWLER" },
   { name: "Mitchell Starc", role: "BOWLER" },
   { name: "Adam Zampa", role: "BOWLER" },
@@ -105,7 +106,7 @@ const WICKET_OPTIONS: Array<{ value: string; label: string }> = [
 function emptyEleven(): SquadSlot[] {
   return Array.from({ length: 11 }, (_, idx) => ({
     name: "",
-    role: idx < 5 ? "BATTER" : idx < 8 ? "ALL_ROUNDER" : "BOWLER",
+    role: idx === 4 ? "WICKET_KEEPER" : idx < 5 ? "BATTER" : idx < 8 ? "ALL_ROUNDER" : "BOWLER",
   }));
 }
 
@@ -215,11 +216,14 @@ export function AdminStudioView({
   // Inline commentary edit drafts
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [busySeq, setBusySeq] = useState<number | null>(null);
+  const [endResultType, setEndResultType] = useState<"WIN" | "TIE" | "DRAW" | "NR" | "">("");
 
   useEffect(() => {
+    // Only tick the countdown while viewing the Toss gate on an upcoming match
+    if (tab !== "scorer" || activeMatch?.status !== "UPCOMING") return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [tab, activeMatch?.status]);
 
   const currentInnings = activeMatch?.currentInnings ?? scorecard?.innings ?? 1;
   const activeBattingTeam = scorecard?.battingTeam ?? activeMatch?.battingTeam ?? activeMatch?.teamA ?? "";
@@ -295,11 +299,22 @@ export function AdminStudioView({
     if (striker || nonStriker || bowler || !activeMatch || balls.length === 0) return;
     const latest = balls.find((b) => b.innings === currentInnings);
     if (!latest) return;
-    const s = latest.batterName;
-    const ns = latest.nonStriker || "";
-    if (s && !outBatters.has(s)) setStriker(s);
-    if (ns && !outBatters.has(ns) && ns !== s) setNonStriker(ns);
-    if (latest.isLegal && latest.ballInOver === 6) {
+    let s = latest.batterName;
+    let ns = latest.nonStriker || "";
+    const runningRuns =
+      latest.extraType === "WIDE"
+        ? Math.max(0, latest.runsExtras - 1)
+        : latest.extraType === "BYE" || latest.extraType === "LEG_BYE"
+        ? latest.runsExtras
+        : latest.runsBatter;
+    const overEnded = latest.isLegal && latest.ballInOver === 6;
+    if ((runningRuns % 2 === 1) !== overEnded) {
+      [s, ns] = [ns, s];
+    }
+    const dismissed = latest.isWicket ? latest.playerOut || latest.batterName : null;
+    if (s && s !== dismissed && !outBatters.has(s)) setStriker(s);
+    if (ns && ns !== dismissed && !outBatters.has(ns) && ns !== s) setNonStriker(ns);
+    if (overEnded) {
       setLastBowler(latest.bowlerName);
       setNeedsBowlerPick(true);
     } else if (latest.bowlerName) {
@@ -322,7 +337,8 @@ export function AdminStudioView({
       outcomeKind === "RUNS" ? selectedRuns : outcomeKind === "NO_BALL" ? extraRuns : 0;
     const runsExtras =
       outcomeKind === "WIDE" ? 1 + extraRuns : outcomeKind === "NO_BALL" ? 1 : 0;
-    const runningRuns = outcomeKind === "RUNS" ? selectedRuns : extraRuns;
+    const runningRuns =
+      outcomeKind === "WICKET" ? 0 : outcomeKind === "RUNS" ? selectedRuns : extraRuns;
     const totalAdded = runsBatter + runsExtras;
     const isWicket = outcomeKind === "WICKET";
     const outName = isWicket ? (whoIsOut === "STRIKER" ? striker : nonStriker) : null;
@@ -330,7 +346,8 @@ export function AdminStudioView({
     const overEnded = isLegal && legalAfter > 0 && legalAfter % 6 === 0;
     const oddRuns = runningRuns % 2 === 1;
     const wicketsAfter = wicketsBefore + (isWicket ? 1 : 0);
-    const allOut = wicketsAfter >= 10;
+    const allOut =
+      wicketsAfter >= 10 || (isWicket && remainingForNextBatter.length === 0);
     const oversComplete = legalAfter >= totalLegalBalls;
     const targetHit =
       currentInnings === 2 && scorecard?.target != null && runsBefore + totalAdded >= scorecard.target;
@@ -387,6 +404,7 @@ export function AdminStudioView({
     striker,
     nonStriker,
     nextBatter,
+    remainingForNextBatter.length,
     legalBefore,
     runsBefore,
     wicketsBefore,
@@ -754,7 +772,7 @@ export function AdminStudioView({
   const needsOpeningPlayers = !isUpcoming && !isCompleted && (!striker || !nonStriker || editingPlayers);
   const showBowlerPicker = !isUpcoming && !isCompleted && !needsOpeningPlayers && (needsBowlerPick || !bowler);
 
-  const lastSix = balls.slice(0, 6).reverse();
+  const lastSix = balls.filter((b) => b.innings === currentInnings).slice(0, 6).reverse();
   const nextBallNum = `${Math.floor(legalBefore / 6)}.${(legalBefore % 6) + 1}`;
   const strikerStat = scorecard?.batters?.find((b) => b.name === striker);
   const nonStrikerStat = scorecard?.batters?.find((b) => b.name === nonStriker);
@@ -1109,15 +1127,41 @@ export function AdminStudioView({
                       </button>
                     )}
                     {m.status !== "UPCOMING" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleToggleMatchUpdate(m, { status: m.status === "LIVE" ? "COMPLETED" : "LIVE" })
-                        }
-                        className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
-                      >
-                        {m.status === "LIVE" ? "End Match" : "Reopen"}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {m.status === "LIVE" && (
+                          <select
+                            aria-label={`Result type for ${m.teamA} vs ${m.teamB}`}
+                            value={endResultType}
+                            onChange={(e) =>
+                              setEndResultType(e.target.value as "WIN" | "TIE" | "DRAW" | "NR" | "")
+                            }
+                            className="rounded-full border border-white/10 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-200 focus:outline-none"
+                          >
+                            <option value="">Auto</option>
+                            <option value="WIN">WIN</option>
+                            <option value="TIE">TIE</option>
+                            <option value="DRAW">DRAW</option>
+                            <option value="NR">NR</option>
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleMatchUpdate(
+                              m,
+                              m.status === "LIVE"
+                                ? {
+                                    status: "COMPLETED",
+                                    ...(endResultType ? { resultType: endResultType } : {}),
+                                  }
+                                : { status: "LIVE" }
+                            )
+                          }
+                          className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
+                        >
+                          {m.status === "LIVE" ? "End Match" : "Reopen"}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1515,15 +1559,17 @@ export function AdminStudioView({
                       {sortedBowlingSquad.map((p) => {
                         const badge = roleShort(bowlingRoles[p]);
                         const selected = bowler === p;
+                        const bowledLastOver = p === lastBowler;
                         return (
                           <button
                             key={p}
                             type="button"
+                            disabled={bowledLastOver}
                             onClick={() => {
                               setBowler(p);
                               setNeedsBowlerPick(false);
                             }}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                               selected
                                 ? "cta-white border-transparent"
                                 : "border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.1]"
@@ -1724,6 +1770,7 @@ export function AdminStudioView({
                         type="button"
                         onClick={() => {
                           setOutcomeKind("WICKET");
+                          setExtraRuns(0);
                           setWhoIsOut("STRIKER");
                           setNextBatter("");
                         }}

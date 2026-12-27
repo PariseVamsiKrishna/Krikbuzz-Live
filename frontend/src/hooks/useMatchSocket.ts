@@ -34,6 +34,10 @@ import {
 const OFFLINE_CACHE_KEY = "krikbuzz:obsidian:offline:v1";
 export const REPLAY_GAP_SECONDS = 30;
 
+function offlineCacheKey(id: string): string {
+  return `${OFFLINE_CACHE_KEY}:${id}`;
+}
+
 interface QueuedBallFrame {
   ball: Ball;
   scorecard?: Partial<Scorecard>;
@@ -82,10 +86,21 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const mockEnginesRef = useRef<Map<string, MockEngineState>>(new Map());
   const nextMockChatIdRef = useRef<number>(1);
   const matchIdRef = useRef<string | null>(matchId);
+  const matchRef = useRef<MatchData | null>(null);
+  const scorecardRef = useRef<Scorecard | null>(null);
+  const requestIdRef = useRef<number>(0);
   const tokenRef = useRef<string | null>(token ?? null);
   const retryAttemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
   const onWicketRef = useRef(onWicket);
+
+  useEffect(() => {
+    matchRef.current = match;
+  }, [match]);
+
+  useEffect(() => {
+    scorecardRef.current = scorecard;
+  }, [scorecard]);
 
   useEffect(() => {
     onWicketRef.current = onWicket;
@@ -126,13 +141,24 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     (nextMatch: MatchData | null, nextScorecard: Scorecard | null, nextBalls: Ball[]) => {
       if (!matchId) return;
       try {
+        const key = offlineCacheKey(matchId);
+        let ballsToSave = nextBalls.slice(0, 60);
+        if (ballsToSave.length === 0) {
+          const existing = localStorage.getItem(key);
+          if (existing) {
+            const parsed = JSON.parse(existing);
+            if (parsed?.matchId === matchId && Array.isArray(parsed.balls) && parsed.balls.length > 0) {
+              ballsToSave = parsed.balls;
+            }
+          }
+        }
         localStorage.setItem(
-          OFFLINE_CACHE_KEY,
+          key,
           JSON.stringify({
             matchId,
             match: nextMatch,
             scorecard: nextScorecard,
-            balls: nextBalls.slice(0, 60),
+            balls: ballsToSave,
             savedAt: Date.now(),
           })
         );
@@ -144,13 +170,20 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   );
 
   const hydrateOfflineCache = useCallback(() => {
+    if (!matchId) return false;
     try {
-      const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+      const raw = localStorage.getItem(offlineCacheKey(matchId));
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed.matchId !== matchId) return false;
-      if (parsed.match) setMatch(parsed.match);
-      if (parsed.scorecard) setScorecard(parsed.scorecard);
+      if (parsed.match) {
+        matchRef.current = parsed.match;
+        setMatch(parsed.match);
+      }
+      if (parsed.scorecard) {
+        scorecardRef.current = parsed.scorecard;
+        setScorecard(parsed.scorecard);
+      }
       if (Array.isArray(parsed.balls) && parsed.balls.length > 0) {
         const map = new Map<number, Ball>();
         for (const b of parsed.balls as Ball[]) {
@@ -171,14 +204,25 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   }, [matchId]);
 
   const upsertBall = useCallback((incoming: Ball, isLiveEvent: boolean) => {
+    const bufferedComm = pendingCommentaryRef.current.get(incoming.seq);
+    if (bufferedComm !== undefined) {
+      pendingCommentaryRef.current.delete(incoming.seq);
+    }
     const prev = ballMapRef.current.get(incoming.seq);
+    const resolvedCommentary: string | null =
+      bufferedComm !== undefined
+        ? bufferedComm
+        : incoming.aiCommentary ?? prev?.aiCommentary ?? null;
     const merged: Ball = prev
       ? {
           ...prev,
           ...incoming,
-          aiCommentary: incoming.aiCommentary ?? prev.aiCommentary,
+          aiCommentary: resolvedCommentary,
         }
-      : incoming;
+      : {
+          ...incoming,
+          aiCommentary: resolvedCommentary,
+        };
 
     ballMapRef.current.set(merged.seq, merged);
     if (merged.seq > lastSeqRef.current) {
@@ -204,33 +248,53 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
   const applyScorecardFrame = useCallback(
     (rawScorecard: Partial<Scorecard> | undefined, seq: number, sortedDesc: Ball[]) => {
       if (!rawScorecard) return;
-      setScorecard((prev) => {
-        const next: Scorecard = {
-          ...(prev || ({} as Scorecard)),
-          ...rawScorecard,
-          batters: rawScorecard.batters ?? prev?.batters,
-          bowlers: rawScorecard.bowlers ?? prev?.bowlers,
-          battingTeam: rawScorecard.battingTeam ?? prev?.battingTeam,
-          bowlingTeam: rawScorecard.bowlingTeam ?? prev?.bowlingTeam,
-          target: rawScorecard.target !== undefined ? rawScorecard.target : prev?.target,
+      const prev = scorecardRef.current;
+      const sameInnings = prev && (rawScorecard.innings ?? prev.innings) === prev.innings;
+      const incomingBatters = rawScorecard.batters;
+      const incomingBowlers = rawScorecard.bowlers;
+      const next: Scorecard = {
+        ...(prev || ({} as Scorecard)),
+        ...rawScorecard,
+        batters:
+          incomingBatters && incomingBatters.length > 0
+            ? incomingBatters
+            : sameInnings
+            ? prev?.batters
+            : incomingBatters ?? prev?.batters,
+        bowlers:
+          incomingBowlers && incomingBowlers.length > 0
+            ? incomingBowlers
+            : sameInnings
+            ? prev?.bowlers
+            : incomingBowlers ?? prev?.bowlers,
+        battingTeam: rawScorecard.battingTeam ?? prev?.battingTeam,
+        bowlingTeam: rawScorecard.bowlingTeam ?? prev?.bowlingTeam,
+        target:
+          rawScorecard.target != null
+            ? rawScorecard.target
+            : sameInnings
+            ? prev?.target ?? null
+            : null,
+      };
+      scorecardRef.current = next;
+      setScorecard(next);
+
+      const m = matchRef.current;
+      if (m) {
+        const updatedMatch: MatchData = {
+          ...m,
+          currentInnings: next.innings ?? m.currentInnings,
+          currentOver: next.currentOver ?? m.currentOver,
+          lastSeq: Math.max(m.lastSeq, seq),
+          scorecard: next,
         };
-        setMatch((m) => {
-          if (!m) return m;
-          const updatedMatch = {
-            ...m,
-            currentInnings: next.innings ?? m.currentInnings,
-            currentOver: next.currentOver ?? m.currentOver,
-            lastSeq: Math.max(m.lastSeq, seq),
-            scorecard: next,
-          };
-          setMatches((list) =>
-            list.map((item) => (item.id === updatedMatch.id ? updatedMatch : item))
-          );
-          persistOfflineCache(updatedMatch, next, sortedDesc);
-          return updatedMatch;
-        });
-        return next;
-      });
+        matchRef.current = updatedMatch;
+        setMatch(updatedMatch);
+        setMatches((list) =>
+          list.map((item) => (item.id === updatedMatch.id ? updatedMatch : item))
+        );
+        persistOfflineCache(updatedMatch, next, sortedDesc);
+      }
     },
     [persistOfflineCache]
   );
@@ -429,21 +493,37 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     }
   }, []);
 
-  const connectLiveWs = useCallback(() => {
+  const connectLiveWs = useCallback((expectedReqId: number) => {
     if (unmountedRef.current || FORCE_MOCK_MODE || !WS_BASE || !matchId) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    const wsMatchId = matchId;
+    const isStale = () =>
+      unmountedRef.current ||
+      requestIdRef.current !== expectedReqId ||
+      matchIdRef.current !== wsMatchId;
 
     setConnectionState(
       typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "reconnecting"
     );
 
     const tokenParam = tokenRef.current ? `&token=${encodeURIComponent(tokenRef.current)}` : "";
-    const wsUrl = `${WS_BASE}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}${tokenParam}`;
+    const wsUrl = `${WS_BASE}/ws?matchId=${encodeURIComponent(wsMatchId)}&since=${lastSeqRef.current}${tokenParam}`;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
     ws.onopen = () => {
-      if (unmountedRef.current) return;
+      if (isStale()) {
+        ws.onclose = null;
+        ws.close();
+        return;
+      }
       retryAttemptRef.current = 0;
       if (wasDisconnectedRef.current) {
         reconnectedAtRef.current = Date.now();
@@ -460,7 +540,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     };
 
     ws.onmessage = (event) => {
-      if (unmountedRef.current) return;
+      if (isStale()) return;
       try {
         const msg = JSON.parse(event.data);
         switch (msg.type) {
@@ -472,9 +552,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
               ? Date.now() - Date.parse(incomingBall.createdAt)
               : 0;
             const isReconnectReplay =
-              wasDisconnectedRef.current &&
-              (Date.now() - reconnectedAtRef.current <= 2500 ||
-                (Number.isFinite(ageMs) && ageMs > 10_000));
+              wasDisconnectedRef.current && Number.isFinite(ageMs) && ageMs > 10_000;
 
             if (
               matchStatusRef.current === "LIVE" &&
@@ -547,16 +625,41 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
             break;
           }
           case "match_status": {
+            const nextStatus = typeof msg.status === "string" ? msg.status.toUpperCase() : undefined;
+            if (nextStatus === "COMPLETED" && replayQueueRef.current.size > 0) {
+              skipToLive();
+            }
             const patch: Partial<MatchData> = {};
             if (msg.status !== undefined) patch.status = msg.status;
             if (msg.tossInfo !== undefined) patch.tossInfo = msg.tossInfo;
             if (msg.venue !== undefined) patch.venue = msg.venue;
             if (msg.simulatorPaused !== undefined) patch.simulatorPaused = msg.simulatorPaused;
             if (msg.mode !== undefined) patch.mode = msg.mode;
-            setMatch((prev) => (prev && prev.id === msg.matchId ? { ...prev, ...patch } : prev));
+            setMatch((prev) => {
+              if (!prev || prev.id !== msg.matchId) return prev;
+              const updated = { ...prev, ...patch };
+              matchRef.current = updated;
+              return updated;
+            });
             setMatches((list) =>
               list.map((item) => (item.id === msg.matchId ? { ...item, ...patch } : item))
             );
+            // Refetch match DTO on LIVE/COMPLETED transitions so battingTeam, bowlingTeam, and result stay accurate
+            if (msg.matchId === wsMatchId && (nextStatus === "LIVE" || nextStatus === "COMPLETED")) {
+              api
+                .getMatches()
+                .then((res) => {
+                  if (isStale()) return;
+                  const list = res.matches || [];
+                  setMatches(list);
+                  const latest = list.find((m) => m.id === wsMatchId);
+                  if (latest) {
+                    matchRef.current = latest;
+                    setMatch(latest);
+                  }
+                })
+                .catch(() => undefined);
+            }
             break;
           }
           default:
@@ -572,7 +675,8 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         clearInterval(pingTimerRef.current);
         pingTimerRef.current = null;
       }
-      if (unmountedRef.current) return;
+      if (wsRef.current === ws) wsRef.current = null;
+      if (isStale()) return;
       if (lastSeqRef.current > 0 || ballMapRef.current.size > 0) {
         wasDisconnectedRef.current = true;
       }
@@ -581,7 +685,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       const delayMs = Math.min(1000 * Math.pow(2, retryAttemptRef.current), 10000);
       retryAttemptRef.current += 1;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = setTimeout(connectLiveWs, delayMs);
+      reconnectTimerRef.current = setTimeout(() => connectLiveWs(expectedReqId), delayMs);
     };
 
     ws.onclose = scheduleReconnect;
@@ -592,9 +696,11 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         // ignore
       }
     };
-  }, [matchId, upsertBall, applyScorecardFrame, ensureReplayTimerRunning]);
+  }, [matchId, upsertBall, applyScorecardFrame, ensureReplayTimerRunning, skipToLive]);
 
   const bootstrap = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    const isStale = () => unmountedRef.current || requestIdRef.current !== reqId;
     setError(null);
     if (FORCE_MOCK_MODE) {
       startMockMode();
@@ -604,8 +710,10 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     if (!matchId) {
       try {
         const matchRes = await api.getMatches();
-        if (unmountedRef.current) return;
+        if (isStale()) return;
         setMatches(matchRes.matches || []);
+        matchRef.current = null;
+        scorecardRef.current = null;
         setMatch(null);
         setScorecard(null);
         setIsMockMode(false);
@@ -613,7 +721,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
         setError(null);
         setLoading(false);
       } catch {
-        if (unmountedRef.current) return;
+        if (isStale()) return;
         // Never silently show fake matches when a real backend URL is configured
         setMatches([]);
         setIsMockMode(false);
@@ -633,23 +741,36 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       if (matchRes.status !== "fulfilled") {
         throw matchRes.reason;
       }
-      if (unmountedRef.current) return;
+      if (isStale()) return;
       const allMatches = matchRes.value.matches || [];
       setMatches(allMatches);
-      const found = allMatches.find((m) => m.id === matchId) || allMatches[0];
-      if (found) {
-        setMatch(found);
-        setScorecard(found.scorecard);
-        setInningsSummaries(found.inningsSummaries || []);
-        persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
+      const found = allMatches.find((m) => m.id === matchId);
+      if (!found) {
+        matchRef.current = null;
+        scorecardRef.current = null;
+        setMatch(null);
+        setScorecard(null);
+        setLeaderboard([]);
+        setChatMessages([]);
+        setIsMockMode(false);
+        setConnectionState("offline");
+        setError(`Match "${matchId}" was not found.`);
+        setLoading(false);
+        return;
       }
+      matchRef.current = found;
+      scorecardRef.current = found.scorecard;
+      setMatch(found);
+      setScorecard(found.scorecard);
+      setInningsSummaries(found.inningsSummaries || []);
+      persistOfflineCache(found, found.scorecard, Array.from(ballMapRef.current.values()));
       setLeaderboard(lbRes.status === "fulfilled" ? lbRes.value.leaderboard || [] : []);
       setChatMessages(chatRes.status === "fulfilled" ? chatRes.value.messages || [] : []);
       setIsMockMode(false);
       setLoading(false);
-      connectLiveWs();
+      connectLiveWs(reqId);
     } catch {
-      if (unmountedRef.current) return;
+      if (isStale()) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         hydrateOfflineCache();
         setConnectionState("offline");
@@ -669,6 +790,8 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     unmountedRef.current = false;
     ballMapRef.current = new Map();
     lastSeqRef.current = 0;
+    matchRef.current = null;
+    scorecardRef.current = null;
     resetReplayState();
     setBalls([]);
     setLeaderboard([]);
@@ -681,7 +804,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
     const handleOnline = () => {
       if (!FORCE_MOCK_MODE && !isMockMode) {
         retryAttemptRef.current = 0;
-        connectLiveWs();
+        connectLiveWs(requestIdRef.current);
       }
     };
     const handleOffline = () => {
@@ -698,6 +821,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
 
     return () => {
       unmountedRef.current = true;
+      requestIdRef.current += 1;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       stopMockMode();
@@ -707,6 +831,7 @@ export function useMatchSocket({ matchId, token, onWicket }: UseMatchSocketOptio
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.close();
+        wsRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

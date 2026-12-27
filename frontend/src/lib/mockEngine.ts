@@ -185,7 +185,9 @@ function buildScorecard(
       economy: 0,
     };
     if (b.isLegal) bowl.legalBalls += 1;
-    bowl.runs += b.totalRuns;
+    if (b.extraType !== "BYE" && b.extraType !== "LEG_BYE") {
+      bowl.runs += b.totalRuns;
+    }
     if (b.isWicket && b.wicketType !== "RUN_OUT") bowl.wickets += 1;
     bowl.overs = formatOvers(bowl.legalBalls);
     bowl.economy = bowl.legalBalls > 0 ? round2((bowl.runs * 6) / bowl.legalBalls) : 0;
@@ -479,21 +481,28 @@ export function stepMockDelivery(
 
   state.inningsBalls.push(ball);
   state.allBalls.push(ball);
-  if (state.allBalls.length > 150) {
-    state.allBalls.shift();
-  }
 
   const overCompleted = isLegal && legalAfter > 0 && legalAfter % 6 === 0;
+  const totalLegalBalls = state.oversPerInnings * 6;
+  const inningsCompleted =
+    wicketsAfter >= 10 ||
+    legalAfter >= totalLegalBalls ||
+    (state.innings === 2 && state.target !== null && totalRunsAfter >= state.target);
+
   let leaderboardUpdated = false;
-  if (overCompleted) {
-    const overRuns = state.inningsBalls
-      .filter((b) => b.over === over)
-      .reduce((acc, b) => acc + b.totalRuns, 0);
+  if (overCompleted || inningsCompleted) {
+    const runsByOver = new Map<number, number>();
+    for (const ib of state.inningsBalls) {
+      runsByOver.set(ib.over, (runsByOver.get(ib.over) || 0) + ib.totalRuns);
+    }
     for (const p of state.predictions) {
-      if (!p.scored && p.innings === state.innings && p.over === over) {
-        p.pointsAwarded = scoreBucket(p.bucket, overRuns);
-        p.scored = true;
-        leaderboardUpdated = true;
+      if (!p.scored && p.innings === state.innings && (p.over === over || inningsCompleted)) {
+        const overRuns = runsByOver.get(p.over);
+        if (overRuns !== undefined) {
+          p.pointsAwarded = scoreBucket(p.bucket, overRuns);
+          p.scored = true;
+          leaderboardUpdated = true;
+        }
       }
     }
     if (leaderboardUpdated) {
@@ -515,12 +524,6 @@ export function stepMockDelivery(
       state.leaderboard = withoutMe.map((e, idx) => ({ ...e, rank: idx + 1 }));
     }
   }
-
-  const totalLegalBalls = state.oversPerInnings * 6;
-  const inningsCompleted =
-    wicketsAfter >= 10 ||
-    legalAfter >= totalLegalBalls ||
-    (state.innings === 2 && state.target !== null && totalRunsAfter >= state.target);
 
   let completedSummary: InningsSummary | null = null;
   const scBeforeReset = buildScorecard(
@@ -564,11 +567,15 @@ export function stepMockDelivery(
       state.innings = 1;
       state.target = null;
       state.inningsBalls = [];
+      state.allBalls = [];
       state.summaries = [];
     }
   }
 
-  const nextOver = inningsCompleted && state.status !== "COMPLETED" ? 1 : Math.floor(legalAfter / 6) + 1;
+  const nextOver =
+    inningsCompleted && state.status !== "COMPLETED"
+      ? 1
+      : Math.min(state.oversPerInnings, Math.floor(legalAfter / 6) + (overCompleted && inningsCompleted ? 0 : 1));
   // Switch emitted scorecard immediately when starting Innings 2 (or looping demo), keeping the completed innings score on the ball itself
   const emittedScorecard =
     inningsCompleted && state.status === "COMPLETED"
@@ -667,10 +674,15 @@ export function answerMockQuestion(state: MockEngineState, question: string): st
   if (OUT_OF_SCOPE_RE.test(q)) {
     return MOCK_REFUSAL;
   }
-  if (state.inningsBalls.length === 0) {
+  if (state.allBalls.length === 0) {
     return `Innings ${state.innings} is just starting — no deliveries have been recorded yet.`;
   }
-  const sc = buildMatchSnapshot(state).scorecard;
+  const activeBalls = state.inningsBalls.length > 0 ? state.inningsBalls : state.allBalls;
+  const activeInnings = state.inningsBalls.length > 0 ? state.innings : activeBalls[activeBalls.length - 1].innings;
+  const sc =
+    state.inningsBalls.length > 0
+      ? buildMatchSnapshot(state).scorecard
+      : buildScorecard(state, activeInnings, activeBalls, Math.max(1, Math.ceil(activeBalls.filter((b) => b.isLegal).length / 6)), null);
   if (q.includes("top scorer") || q.includes("most runs") || q.includes("best batter")) {
     const top = [...(sc.batters || [])].sort((a, b) => b.runs - a.runs)[0];
     return top
@@ -726,7 +738,7 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
     liveDemo.tossInfo = "India won the toss and elected to bat";
     liveDemo.teamARoles = {
       "R. Sharma": "BATTER", "V. Kohli": "BATTER", "S. Yadav": "BATTER", "K. Rahul": "BATTER",
-      "R. Pant": "BATTER", "S. Gill": "BATTER", "H. Pandya": "ALL_ROUNDER", "R. Jadeja": "ALL_ROUNDER",
+      "R. Pant": "WICKET_KEEPER", "S. Gill": "BATTER", "H. Pandya": "ALL_ROUNDER", "R. Jadeja": "ALL_ROUNDER",
     };
     liveDemo.teamBRoles = {
       "M. Starc": "BOWLER", "P. Cummins": "BOWLER", "J. Hazlewood": "BOWLER",
@@ -756,12 +768,12 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
           "G. Phillips", "M. Santner", "T. Southee", "T. Boult", "L. Ferguson", "M. Henry",
         ],
         teamARoles: {
-          "J. Buttler": "BATTER", "P. Salt": "BATTER", "W. Jacks": "ALL_ROUNDER", "J. Root": "BATTER",
+          "J. Buttler": "WICKET_KEEPER", "P. Salt": "BATTER", "W. Jacks": "ALL_ROUNDER", "J. Root": "BATTER",
           "H. Brook": "BATTER", "L. Livingstone": "ALL_ROUNDER", "M. Ali": "ALL_ROUNDER",
           "S. Curran": "ALL_ROUNDER", "J. Archer": "BOWLER", "A. Rashid": "BOWLER", "M. Wood": "BOWLER",
         },
         teamBRoles: {
-          "D. Conway": "BATTER", "F. Allen": "BATTER", "K. Williamson": "BATTER", "R. Ravindra": "ALL_ROUNDER",
+          "D. Conway": "WICKET_KEEPER", "F. Allen": "BATTER", "K. Williamson": "BATTER", "R. Ravindra": "ALL_ROUNDER",
           "D. Mitchell": "ALL_ROUNDER", "G. Phillips": "ALL_ROUNDER", "M. Santner": "ALL_ROUNDER",
           "T. Southee": "BOWLER", "T. Boult": "BOWLER", "L. Ferguson": "BOWLER", "M. Henry": "BOWLER",
         },
@@ -788,12 +800,12 @@ export function seedDefaultMockEngines(map: Map<string, MockEngineState>) {
         "S. Khan", "I. Wasim", "S. Afridi", "N. Shah", "H. Rauf", "A. Ahmed",
       ],
       teamARoles: {
-        "Q. de Kock": "BATTER", "R. Hendricks": "BATTER", "A. Markram": "ALL_ROUNDER", "H. Klaasen": "BATTER",
+        "Q. de Kock": "WICKET_KEEPER", "R. Hendricks": "BATTER", "A. Markram": "ALL_ROUNDER", "H. Klaasen": "BATTER",
         "D. Miller": "BATTER", "T. Stubbs": "BATTER", "M. Jansen": "ALL_ROUNDER",
         "K. Maharaj": "BOWLER", "K. Rabada": "BOWLER", "A. Nortje": "BOWLER", "T. Shamsi": "BOWLER",
       },
       teamBRoles: {
-        "M. Rizwan": "BATTER", "B. Azam": "BATTER", "F. Zaman": "BATTER", "U. Khan": "BATTER",
+        "M. Rizwan": "WICKET_KEEPER", "B. Azam": "BATTER", "F. Zaman": "BATTER", "U. Khan": "BATTER",
         "I. Ahmed": "ALL_ROUNDER", "S. Khan": "ALL_ROUNDER", "I. Wasim": "ALL_ROUNDER",
         "S. Afridi": "BOWLER", "N. Shah": "BOWLER", "H. Rauf": "BOWLER", "A. Ahmed": "BOWLER",
       },
@@ -866,12 +878,12 @@ function extractMockHighlights(inningsBalls: Ball[]): MatchHighlight[] {
     if (b.isWicket) {
       const wt = (b.wicketType || "OUT").toUpperCase();
       const outName = b.playerOut?.trim() || b.batterName;
-      const isCatch = wt === "CAUGHT";
+      const isCatch = wt === "CAUGHT" || wt === "CAUGHT_BEHIND" || wt === "CAUGHT_AND_BOWLED";
       items.push({
         id: null, innings: b.innings, seq: b.seq, over: b.over, ballInOver: b.ballInOver,
         type: isCatch ? "CATCH_OUT" : "WICKET", batterName: outName, bowlerName: b.bowlerName,
         wicketType: wt, runs: 0,
-        description: `${overLabel} — ${isCatch ? "CAUGHT OUT! " : "OUT! "}${outName} (${wt.replace("_", " ").toLowerCase()}) b ${b.bowlerName}`,
+        description: `${overLabel} — ${isCatch ? "CAUGHT OUT! " : "OUT! "}${outName} (${wt.replaceAll("_", " ").toLowerCase()}) b ${b.bowlerName}`,
         createdAt: b.createdAt,
       });
     }
@@ -889,9 +901,13 @@ export function buildMockFullStats(state: MockEngineState): MatchFullStats {
     let extras = 0;
     let fours = 0;
     let sixes = 0;
+    let dotBalls = 0;
     const byOver = new Map<number, OverSummary>();
     for (const b of balls) {
-      if (b.isLegal) legalCount++;
+      if (b.isLegal) {
+        legalCount++;
+        if (b.totalRuns === 0) dotBalls++;
+      }
       extras += b.runsExtras;
       if (b.runsBatter === 4) fours++;
       else if (b.runsBatter === 6) sixes++;
@@ -909,6 +925,7 @@ export function buildMockFullStats(state: MockEngineState): MatchFullStats {
       extras,
       fours,
       sixes,
+      dotBalls,
       overSummaries: Array.from(byOver.values()).sort((a, b) => a.over - b.over),
       highlights,
     };

@@ -11,6 +11,10 @@ import java.util.*;
 
 @Component
 public class ScorecardCalculator {
+    private static final Set<String> NON_BOWLER_WICKETS = Set.of(
+            "RUN_OUT", "RETIRED_OUT", "RETIRED_HURT", "TIMED_OUT",
+            "OBSTRUCTING_FIELD", "OBSTRUCTING_THE_FIELD", "HANDLED_BALL"
+    );
 
     public boolean isLegalDelivery(String extraType) {
         if (extraType == null) return true;
@@ -56,7 +60,8 @@ public class ScorecardCalculator {
             if (b.isLegal()) legalBalls++;
             if (b.isWicket()) wickets++;
 
-            BatterAccum ba = batters.computeIfAbsent(b.getBatterName(), BatterAccum::new);
+            BatterAccum ba = batters.computeIfAbsent(
+                    b.getBatterName().toLowerCase(Locale.ROOT), k -> new BatterAccum(b.getBatterName()));
             String extra = b.getExtraType() == null ? "NONE" : b.getExtraType().toUpperCase(Locale.ROOT);
             if (!"WIDE".equals(extra)) ba.balls++;
             ba.runs += b.getRunsBatter();
@@ -66,7 +71,8 @@ public class ScorecardCalculator {
                 String outName = (b.getPlayerOut() != null && !b.getPlayerOut().isBlank())
                         ? b.getPlayerOut()
                         : b.getBatterName();
-                BatterAccum outBatter = batters.computeIfAbsent(outName, BatterAccum::new);
+                BatterAccum outBatter = batters.computeIfAbsent(
+                        outName.toLowerCase(Locale.ROOT), k -> new BatterAccum(outName));
                 outBatter.out = true;
                 outBatter.wicketType = b.getWicketType();
             }
@@ -76,7 +82,8 @@ public class ScorecardCalculator {
             if (!"BYE".equals(extra) && !"LEG_BYE".equals(extra)) {
                 bo.runs += b.getTotalRuns();
             }
-            if (b.isWicket() && !"RUN_OUT".equalsIgnoreCase(b.getWicketType())) bo.wickets++;
+            String wt = b.getWicketType() == null ? "" : b.getWicketType().trim().toUpperCase(Locale.ROOT);
+            if (b.isWicket() && !NON_BOWLER_WICKETS.contains(wt)) bo.wickets++;
         }
 
         List<BatterStatDto> batterDtos = batters.values().stream()

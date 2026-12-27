@@ -10,6 +10,7 @@ import org.springframework.web.socket.TextMessage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 
@@ -20,14 +21,27 @@ public class BallReplayCache {
 
     private final Map<String, ConcurrentSkipListMap<Integer, TextMessage>> cache = new ConcurrentHashMap<>();
     private final Map<String, Map<Integer, String>> pendingCommentary = new ConcurrentHashMap<>();
+    private final Set<String> knownEmptyMatches = ConcurrentHashMap.newKeySet();
     private final ObjectMapper objectMapper;
 
     public BallReplayCache(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
+    public synchronized void markKnownEmpty(String matchId) {
+        if (matchId == null || matchId.isBlank()) return;
+        if (!hasMatch(matchId)) {
+            knownEmptyMatches.add(matchId);
+        }
+    }
+
+    public boolean isKnownEmpty(String matchId) {
+        return matchId != null && knownEmptyMatches.contains(matchId);
+    }
+
     public synchronized void put(String matchId, int seq, TextMessage message) {
         if (matchId == null || message == null || seq <= 0) return;
+        knownEmptyMatches.remove(matchId);
         Map<Integer, String> pending = pendingCommentary.get(matchId);
         String earlyCommentary = pending != null ? pending.remove(seq) : null;
         if (pending != null && pending.isEmpty()) {
@@ -74,9 +88,17 @@ public class BallReplayCache {
         if (since > 0 && since < firstSeq - 1) {
             return null;
         }
-        return bySeq.tailMap(since, false).entrySet().stream()
-                .map(e -> new CachedBall(e.getKey(), e.getValue()))
-                .toList();
+        List<CachedBall> result = new ArrayList<>();
+        int expectedSeq = since + 1;
+        for (Map.Entry<Integer, TextMessage> entry : bySeq.tailMap(since, false).entrySet()) {
+            int seq = entry.getKey();
+            if (seq != expectedSeq) {
+                return null; // gap detected; caller falls back to DB
+            }
+            result.add(new CachedBall(seq, entry.getValue()));
+            expectedSeq++;
+        }
+        return result;
     }
 
     public synchronized void updateCommentary(String matchId, int seq, String commentary) {
@@ -86,7 +108,10 @@ public class BallReplayCache {
             bySeq.computeIfPresent(seq, (k, existing) -> patchCommentary(existing, matchId, seq, commentary));
             return;
         }
-        // Commentary arrived before BallEventBroadcastListener.put; stash so put() applies it immediately
+        // Commentary arrived before BallEventBroadcastListener.put; stash only for not-yet-cached seqs
+        if (bySeq != null && !bySeq.isEmpty() && seq <= bySeq.lastKey()) {
+            return;
+        }
         Map<Integer, String> pending = pendingCommentary.computeIfAbsent(matchId, k -> new ConcurrentHashMap<>());
         if (pending.size() < MAX_BALLS_PER_MATCH) {
             pending.put(seq, commentary);
@@ -112,6 +137,7 @@ public class BallReplayCache {
     public synchronized void evict(String matchId) {
         cache.remove(matchId);
         pendingCommentary.remove(matchId);
+        knownEmptyMatches.remove(matchId);
     }
 
     public int cachedCount(String matchId) {

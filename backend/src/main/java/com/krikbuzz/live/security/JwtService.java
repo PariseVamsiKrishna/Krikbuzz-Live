@@ -55,8 +55,12 @@ public class JwtService {
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
+            String sub = claims.getSubject();
+            if (sub == null || sub.isBlank()) {
+                return Optional.empty();
+            }
             return Optional.of(new AuthPrincipal(
-                    UUID.fromString(claims.getSubject()),
+                    UUID.fromString(sub),
                     claims.get("email", String.class),
                     claims.get("name", String.class),
                     claims.get("role", String.class)

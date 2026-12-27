@@ -29,10 +29,10 @@ public class LiveMatch {
     @Column(name = "toss_info", length = 160)
     private String tossInfo;
 
-    @Column(name = "batting_team", length = 64)
+    @Column(name = "batting_team", length = 80)
     private String battingTeam;
 
-    @Column(name = "bowling_team", length = 64)
+    @Column(name = "bowling_team", length = 80)
     private String bowlingTeam;
 
     @Column(name = "current_innings", nullable = false)

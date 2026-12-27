@@ -80,7 +80,7 @@ export interface InningsSummary {
   createdAt?: string;
 }
 
-export type PlayerRole = "BATTER" | "BOWLER" | "ALL_ROUNDER";
+export type PlayerRole = "BATTER" | "BOWLER" | "ALL_ROUNDER" | "WICKET_KEEPER";
 
 export interface MatchData {
   id: string;
@@ -270,6 +270,7 @@ export interface InningsFullStats {
   extras: number;
   fours: number;
   sixes: number;
+  dotBalls?: number;
   overSummaries: OverSummary[];
   highlights: MatchHighlight[];
 }

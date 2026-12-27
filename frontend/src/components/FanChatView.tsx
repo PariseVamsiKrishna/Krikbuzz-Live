@@ -44,10 +44,11 @@ export function FanChatView({
   const blockedUntilRef = useRef<number>(0);
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset local rate-limit state when switching matches
+  // Reset local rate-limit state and draft when switching matches
   useEffect(() => {
     sentTimestampsRef.current = [];
     blockedUntilRef.current = 0;
+    setText("");
     setCooldownSec(0);
     setRemainingInWindow(MAX_MESSAGES);
     setNotice(null);

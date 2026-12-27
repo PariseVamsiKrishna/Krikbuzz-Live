@@ -17,22 +17,28 @@ public class SessionRegistry {
     private final ExecutorService sendExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public void register(String matchId, BufferedWsSession session) {
-        byId.put(session.getSessionId(), session);
-        matchSessions.computeIfAbsent(matchId, k -> ConcurrentHashMap.newKeySet()).add(session);
+        String id = session.getSessionId();
+        byId.put(id, session);
+        matchSessions.compute(matchId, (k, set) -> {
+            if (byId.get(id) != session) {
+                return set; // concurrently unregistered before attaching
+            }
+            Set<BufferedWsSession> target = set != null ? set : ConcurrentHashMap.newKeySet();
+            target.add(session);
+            return target;
+        });
     }
 
     public void unregister(String sessionId) {
         BufferedWsSession removed = byId.remove(sessionId);
-        if (removed != null) {
-            removed.close();
-            Set<BufferedWsSession> set = matchSessions.get(removed.getMatchId());
-            if (set != null) {
-                set.remove(removed);
-                if (set.isEmpty()) {
-                    matchSessions.remove(removed.getMatchId(), set);
-                }
-            }
+        if (removed == null) {
+            return;
         }
+        removed.close();
+        matchSessions.computeIfPresent(removed.getMatchId(), (k, set) -> {
+            set.remove(removed);
+            return set.isEmpty() ? null : set;
+        });
     }
 
     public void fanOut(String matchId, Integer seq, TextMessage message) {
