@@ -1013,7 +1013,7 @@ function AuthenticatedMatchCentre({
                   token={token}
                   matches={adminMatches.filter((m) => {
                     const st = (m.status || "").toUpperCase();
-                    return st === "UPCOMING" || st === "LIVE";
+                    return st === "UPCOMING" || st === "LIVE" || m.id === "demo";
                   })}
                   activeMatch={match}
                   scorecard={scorecard}

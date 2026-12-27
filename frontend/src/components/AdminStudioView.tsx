@@ -32,7 +32,7 @@ import {
   User,
 } from "@/types/krikbuzz";
 
-type AdminTab = "create" | "scorer" | "leagues";
+type AdminTab = "create" | "scorer" | "leagues" | "demo";
 type OutcomeKind = "RUNS" | "WIDE" | "NO_BALL" | "WICKET";
 
 interface SquadSlot {
@@ -216,6 +216,8 @@ export function AdminStudioView({
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [busySeq, setBusySeq] = useState<number | null>(null);
   const [endResultType, setEndResultType] = useState<"WIN" | "TIE" | "DRAW" | "NR" | "">("");
+  const [simulatingDemo, setSimulatingDemo] = useState(false);
+  const [lastDemoBall, setLastDemoBall] = useState<{ ball: Ball; scorecard?: Scorecard } | null>(null);
 
   useEffect(() => {
     // Only tick the countdown while viewing the Toss gate on an upcoming match
@@ -736,6 +738,30 @@ export function AdminStudioView({
     }
   }
 
+  async function handleSimulateDemoBall(target: MatchData) {
+    if (!FORCE_MOCK_MODE && !token) {
+      onRequireAuth();
+      return;
+    }
+    setSimulatingDemo(true);
+    setBanner(null);
+    try {
+      const res = await api.simulateBall(target.id, token!, {});
+      setLastDemoBall(res);
+      const sc = res.scorecard;
+      setBanner({
+        ok: true,
+        text: `Simulated ball #${res.ball.seq}: ${res.ball.isWicket ? "WICKET" : `${res.ball.totalRuns} run${res.ball.totalRuns === 1 ? "" : "s"}`}${
+          sc ? ` — ${sc.runs}/${sc.wickets} (${sc.overs} ov)` : ""
+        }`,
+      });
+    } catch (err) {
+      setBanner({ ok: false, text: err instanceof ApiClientError ? err.message : "Failed to simulate ball" });
+    } finally {
+      setSimulatingDemo(false);
+    }
+  }
+
   async function handlePublishCommentary(seq: number, fallback: string) {
     const text = (drafts[seq] ?? fallback).trim();
     if (!text) return;
@@ -836,6 +862,20 @@ export function AdminStudioView({
           >
             <Trophy className="h-3.5 w-3.5" />
             3. Leagues
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "demo"}
+            onClick={() => setTab("demo")}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+              tab === "demo"
+                ? "cta-white border-white"
+                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            <Play className="h-3.5 w-3.5" />
+            4. Demo Simulator
           </button>
         </div>
 
@@ -2036,6 +2076,146 @@ export function AdminStudioView({
           )}
         </div>
       )}
+
+      {/* TAB 4: Demo Simulator (judge-facing admin controls for the always-live demo match) */}
+      {tab === "demo" && (() => {
+        const demoMatch = matches.find((m) => m.id === "demo") ?? null;
+        if (!demoMatch) {
+          return (
+            <div className="glass-card rounded-[24px] p-8 text-center text-xs text-zinc-400">
+              No <span className="font-mono text-white">demo</span> match found. Create one in{" "}
+              <strong>1. New Match</strong> or enable demo seeding on the backend.
+            </div>
+          );
+        }
+        const isDemoLive = (demoMatch.status || "").toUpperCase() === "LIVE";
+        const displaySc = lastDemoBall?.scorecard ?? demoMatch.scorecard;
+        return (
+          <div className="glass-card space-y-5 rounded-[24px] p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                  Built-in Live Simulator
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-white">
+                  {demoMatch.teamA} vs {demoMatch.teamB}{" "}
+                  <span className="ml-1 font-mono text-xs font-normal text-zinc-400">(demo)</span>
+                </h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Controls for judges: trigger instant deliveries, pause/resume auto-ticks, or reopen the demo match.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                    isDemoLive
+                      ? "bg-emerald-500/15 text-emerald-300"
+                      : "bg-white/[0.08] text-zinc-300"
+                  }`}
+                >
+                  {demoMatch.status}
+                </span>
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                    demoMatch.simulatorPaused
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-white/[0.06] text-zinc-300"
+                  }`}
+                >
+                  {demoMatch.simulatorPaused ? "Auto Paused" : `Mode: ${demoMatch.mode || "SIMULATED"}`}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+                <p className="text-[11px] text-zinc-400">Score</p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-white">
+                  {displaySc.runs}/{displaySc.wickets}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+                <p className="text-[11px] text-zinc-400">Overs · Innings</p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-white">
+                  {displaySc.overs} <span className="text-sm font-medium text-zinc-400">· Inn {displaySc.innings}</span>
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+                <p className="text-[11px] text-zinc-400">Latest Sequence</p>
+                <p className="tabular-nums mt-1 text-2xl font-bold text-white">
+                  #{lastDemoBall?.ball.seq ?? demoMatch.lastSeq}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={!isDemoLive || simulatingDemo || FORCE_MOCK_MODE}
+                onClick={() => handleSimulateDemoBall(demoMatch)}
+                className="cta-white inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                {simulatingDemo ? "Simulating..." : "Simulate 1 Ball"}
+              </button>
+
+              {isDemoLive && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleToggleMatchUpdate(demoMatch, {
+                      mode: "SIMULATED",
+                      simulatorPaused: !demoMatch.simulatorPaused,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-white/[0.1]"
+                >
+                  {demoMatch.simulatorPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                  {demoMatch.simulatorPaused ? "Resume Auto" : "Pause Auto"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleToggleMatchUpdate(
+                    demoMatch,
+                    isDemoLive
+                      ? { status: "COMPLETED" }
+                      : { status: "LIVE", mode: "SIMULATED", simulatorPaused: false }
+                  )
+                }
+                className="rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
+              >
+                {isDemoLive ? "End Demo" : "Reopen Live"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectMatch(demoMatch.id);
+                  setTab("scorer");
+                }}
+                className="rounded-xl border border-white/12 bg-white/[0.03] px-4 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Open in Scorer
+              </button>
+            </div>
+
+            {lastDemoBall && (
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs text-zinc-300">
+                <span className="font-mono text-white">#{lastDemoBall.ball.seq}</span> ·{" "}
+                <strong>{lastDemoBall.ball.bowlerName}</strong> to{" "}
+                <strong>{lastDemoBall.ball.batterName}</strong> —{" "}
+                {lastDemoBall.ball.isWicket
+                  ? `WICKET (${lastDemoBall.ball.wicketType || "OUT"})`
+                  : `${lastDemoBall.ball.totalRuns} run${lastDemoBall.ball.totalRuns === 1 ? "" : "s"}`}
+                {lastDemoBall.ball.aiCommentary ? ` · ${lastDemoBall.ball.aiCommentary}` : ""}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {tab === "scorer" && !activeMatch && (
         <div className="glass-card rounded-[24px] p-8 text-center text-xs text-zinc-500">
