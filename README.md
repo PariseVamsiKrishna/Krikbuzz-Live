@@ -1,113 +1,138 @@
 # Krikbuzz Live
 
-Real-time, mobile-first cricket match centre with AI ball commentary, grounded Q&A, over predictions, moderated fan chat, leagues/points tables, and sub-second WebSocket fan-out.
+Real-time cricket match centre with AI commentary, over predictions, moderated fan chat, and grounded match Q&A.
 
-- **Frontend (Vercel):** https://krikbuzz-live-gules.vercel.app
-- **Backend (Render):** https://krikbuzz-live-mn7x.onrender.com
-- **Database:** Supabase PostgreSQL (Flyway `V1`–`V7`)
+**Live app:** https://krikbuzz-live-gules.vercel.app  |  **API:** https://krikbuzz-live-mn7x.onrender.com  |  **Demo match id:** `demo`
 
-## Monorepo Layout
+> **Test Admin Credentials (for evaluation):**
+> - **Email:** `admin@krikbuzz.com`
+> - **Password:** `krikbuzzLive`
+> - *(Fan accounts can be created anytime from Sign Up on the login screen.)*
 
-```text
-├── backend/     # Spring Boot 3.3.11 (Java 21 Virtual Threads, JWT, raw WebSocket, JPA, Flyway, Redis-ready)
-├── frontend/    # Next.js 15 (App Router, TypeScript, Tailwind CSS, Framer Motion, PWA)
-├── load-test/   # Node.js script verifying 50 concurrent WS clients + 10s disconnect replay
-└── render.yaml  # Render Blueprint for backend Docker deployment
-```
+## Features
+- **Auth & roles:** Sign up and log in with stateless HS512 JWT and BCrypt hashing; `fan` and `admin` roles enforced server-side (`401` unauthenticated, `403` fan on admin routes).
+- **Live scoreboard & replay:** Sequenced ball-by-ball feed, legal-ball overs (`0.1`–`0.6`), bye/leg-bye excluded from bowler runs, full both-innings scorecard/stats (`dotBalls`), highlights (centuries, half-centuries, wickets, catch-outs, boundaries), and gap-free replay after reconnect.
+- **Predictions & leaderboard:** Predict next over's runs bucket (`0-5`, `6-10`, `11+`), locked once the over starts, one prediction per fan per over, scored after the over (`+10` exact, `+3` adjacent), with live WebSocket leaderboard updates.
+- **Fan chat:** Realtime chat per match with a sliding-window rate limit (`5` messages / `10 s` → `429` + `Retry-After`) and 2-layer moderation (obfuscation-aware regex + LLM harassment check → `422`). Closed with `409` on completed matches.
+- **AI features:** Non-blocking 1-line commentary per ball (`@Async` `AFTER_COMMIT`, skipped when 0 viewers are connected), grounded "Ask the match" Q&A, and 3-highlight AI innings summaries at the end of each innings (G2).
+- **Leagues & Admin Studio:** T20 / ODI / WTC points tables with SVG country flags, 1-year expired-league cleanup, match creator (custom `1–500` overs), toss flow, 1-tap live scorer, commentary desk, and **4. Demo Simulator** tab (`Simulate 1 Ball`, `Pause/Resume Auto`, `End/Reopen`).
+- **Status-aware UI & bonuses:** Tailored tabs per status (`UPCOMING`: Team & Ask AI; `LIVE`: all tabs; `COMPLETED`: hides Fan Chat and lazy-loads Leaderboard), PWA offline scorecard (`manifest.json`, `sw.js`, `localStorage` cache), foreground wicket notifications, and Voice "Ask the match" (`SpeechRecognition`).
 
-## Features Implemented
-- **M1 — Auth & Roles:** BCrypt password hashing, stateless HS512 JWT, server-enforced `fan`/`admin` roles (`POST /api/auth/signup` always assigns `"fan"`; `/api/admin/**` and `/simulate` require `ADMIN`). Fail-closed startup if `JWT_SECRET` is blank, `<32` bytes, or matches the old dev placeholder.
-- **M2 — Live Feed & Scorecard:** Pessimistic-locked monotonic `seq`, legal-balls-only overs and run rate, byes/leg-byes excluded from bowler economy, full both-innings scorecard/stats endpoints, and `match_highlights` (`FOUR`, `SIX`, `HALF_CENTURY`, `CENTURY`, `CATCH_OUT` incl. `CAUGHT_BEHIND`, `WICKET`). Always-live looping `demo` match (3s cadence, cycle increments without resetting `seq`).
-- **M3 — Zero-Gap Realtime WebSocket:** Raw `TextWebSocketHandler` on `/ws?matchId=<id>&since=<seq>` using Buffer-Replay-Switch, `AFTER_COMMIT` publishing, `BallReplayCache` (300 balls/match in RAM, known-empty match fast-path, `pendingCommentary` race guard, evicted on `COMPLETED`), bounded 500-row DB fallback on `since=0`, and frontend auto-reconnect with 30s catch-up replay + `Skip to Live`.
-- **M4 — Predictions & Leaderboard:** `0-5` / `6-10` / `11+` buckets locked before the over starts (pessimistic lock + DB unique constraint), automatic `+10` exact / `+3` adjacent scoring on over completion and truncated final overs, and live `leaderboard_update` WS push.
-- **M5 — Moderated Fan Chat:** Realtime `chat` WS broadcast, client + server `5 msgs / 10s` sliding-window rate limiter (Redis Lua script with atomic in-memory fallback, `HTTP 429` + `Retry-After`), and 2-layer synchronous moderation (normalized regex pre-filter for leetspeak/punctuation/space tricks + optional LLM JSON check, returning `HTTP 422` without persisting or broadcasting).
-- **M6 — Grounded AI:**
-  - **(a) Ball commentary:** `@Async` `AFTER_COMMIT` (never blocks live feed), single-ball JSON only, OpenAI-compatible provider (`gemini`/`groq`/`openai`/OpenRouter) with timeout & deterministic fallback.
-  - **(b) Ask the match:** `POST /api/matches/{id}/ask` computes a compact server-side `MatchFactsSnapshot` from PostgreSQL (ignores any client-supplied context), short-circuits out-of-scope questions, enforces strict refusal prompt, and falls back deterministically.
-- **M7 — Product Quality:** Responsive Obsidian Liquid-Glass desktop + mobile UI, skeletons, empty/error states, `aria-live`, `⌘K` quick palette, Escape/focus handling, mobile quick-access pills for `Leaderboard`, `Highlights`, and `Team`.
-- **G1 — Multi-Instance Redis Pub/Sub:** Spring code wired behind `REDIS_ENABLED=true` (`krikbuzz:match:*` pub/sub + 2.5s simulator leader lock + Redis Lua chat limiter).
-- **G2 — AI Innings Summary:** Async `InningsCompletedEvent` listener persists 3 highlights in `innings_summaries`, broadcasts `innings_summary` over WS, returns them in `GET /api/matches`, and renders them in both `Live` and `Highlights`.
-- **Bonuses:** In-tab wicket notifications (`Notification` API), offline PWA scorecard (`manifest.json` + `sw.js` + `localStorage` cache), and voice input (`SpeechRecognition`) in Ask AI.
-- **Extras:** Leagues with WTC/T20/ODI/Custom points tables (`PCT`), 1-year expired-league cleanup + daily `demo` cycle pruning, inline SVG country flags (24 cricket nations), and Admin Studio live scorer & commentary desk.
-
-## API Contract
-| Method & Path | Auth | Purpose |
-|---|---|---|
-| `GET /api/health` | Public | `{"status":"ok"}` |
-| `POST /api/auth/signup` | Public | Signup (`role="fan"` enforced, `409` duplicate) |
-| `POST /api/auth/login` | Public | Login (`token` + `user`, `401` invalid) |
-| `GET /api/matches` | Public | Matches with live scorecard & `inningsSummaries` |
-| `GET /api/matches/category/{category}` | Public | Paginated `live` / `upcoming` / `completed` matches |
-| `GET /api/matches/{id}/balls?since=<seq>` | Public | Strict `seq > since` ascending (latest 500 cap on `since=0`) |
-| `GET /api/matches/{id}/stats` \| `/scorecard` | Public | Full both-innings stats, `dotBalls`, & highlights |
-| `POST /api/matches/{id}/predictions` | Fan/Admin | Predict next over (`0-5`/`6-10`/`11+`, `409` locked/dup) |
-| `GET /api/matches/{id}/predictions/me` | Fan/Admin | Current user's predictions for current match cycle |
-| `GET /api/matches/{id}/leaderboard` | Public | Ranked leaderboard for current match cycle |
-| `GET /api/matches/{id}/chat` | Public | Latest 50 chat messages (chronological) |
-| `POST /api/matches/{id}/chat` | Fan/Admin | Send message (`400` invalid, `429` rate limit, `422` moderated) |
-| `POST /api/matches/{id}/ask` | Fan/Admin | Grounded Q&A (`{"answer":"..."}`) |
-| `POST /api/matches/{id}/simulate` | Admin | Record next simulated or manual delivery (`403` fan, `409` completed) |
-| `GET /api/leagues`, `GET /api/leagues/{id}` | Public | Active/recent leagues & ranked points table |
-| `/api/admin/matches/**`, `/api/admin/leagues/**` | Admin | Create/update matches, edit/regenerate commentary, manage leagues |
-| `WS /ws?matchId=<id>&since=<seq>` | Optional (`WS_REQUIRE_AUTH`) | Events: `ball`, `commentary`, `chat`, `leaderboard_update`, `innings_summary`, `match_status` |
-
-## Environment Variables
-
-### Backend (Render)
-| Key | Value / Notes |
+## Tech stack
+| Layer | Tools |
 |---|---|
-| `DATABASE_URL` | Supabase Session pooler IPv4 URI (port **`5432`**) |
-| `DATABASE_USERNAME` | `postgres.<project-ref>` |
-| `DATABASE_PASSWORD` | Supabase DB password |
-| `JWT_SECRET` | Strong random secret (`>= 32` chars; refuses startup if weak/missing) |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,https://*.vercel.app` |
-| `LLM_PROVIDER` | `gemini` \| `groq` \| `openai` |
-| `LLM_API_KEY` | Provider API key (blank → deterministic fallbacks) |
-| `LLM_MODEL` | Optional (auto-defaults: `gemini-2.0-flash`, `llama-3.1-8b-instant`, `gpt-4o-mini`) |
-| `LLM_BASE_URL` | Optional (e.g., OpenRouter endpoint override) |
-| `LLM_TIMEOUT_MS` | `4000` (default) |
-| `SEED_DEMO_MATCH` | `true` to seed `demo` |
-| `SIMULATOR_ENABLED` | `true` to tick `demo` every 3s forever |
-| `REDIS_ENABLED` / `REDIS_URL` | `false` on single instance; `true` + Redis URL for multi-instance G1 |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Optional initial admin seeding (skipped if `ADMIN_PASSWORD` is blank) |
-| `WS_REQUIRE_AUTH` | `false` (allows anonymous `/ws` replay/load tests) |
+| Frontend | Next.js 15, TypeScript, Tailwind CSS, Framer Motion |
+| Backend | Java 21 (virtual threads), Spring Boot 3.3.11, Spring Security, stateless HS512 JWT |
+| Realtime | Native WebSocket (`TextWebSocketHandler`), bounded RAM replay cache, Redis Pub/Sub bridge (optional) |
+| Database | PostgreSQL (Supabase), Flyway (`V1`–`V8`) |
+| AI | Google Gemini (`gemini-3.5-flash-lite`, OpenAI-compatible endpoint; also supports `groq` / `openai`) |
+| Hosting | Vercel (frontend), Render (backend Docker), Supabase (PostgreSQL) |
 
-### Frontend (Vercel — Root Directory: `frontend`)
-- `NEXT_PUBLIC_API_URL=https://<your-render-service>.onrender.com`
-- `NEXT_PUBLIC_WS_URL=wss://<your-render-service>.onrender.com` *(optional — auto-derived)*
-- `NEXT_PUBLIC_USE_MOCK=false`
+## How it works
+`DemoMatchSimulator` (or Admin manual scorer) → pessimistic lock on `matches` → persist ball with monotonic `seq` → recalculate scorecard/stats → `AFTER_COMMIT` publish → RAM replay cache (or Redis Pub/Sub when `REDIS_ENABLED=true`) → WebSocket fan-out to connected fans.
 
-## Walkthrough Answers
+AI commentary (`BallCommentaryService`) and innings summaries (`InningsSummaryService`) run asynchronously after the database commit, so the LLM never delays the live ball feed.
 
-### 1. How does a reconnecting fan get every missed ball without gaps or duplicates?
-Every delivery commits inside a pessimistic-locked PostgreSQL transaction with a strictly increasing `seq`, and is published only `AFTER_COMMIT`. When a client connects to `/ws?matchId=<id>&since=<lastSeq>`, `MatchWebSocketHandler` executes **Buffer-Replay-Switch**:
-1. Registers the socket in `SessionRegistry` in `BUFFERING` state *before* reading history, so concurrent live balls enqueue into its bounded buffer (overflow closes the socket to force a clean reconnect rather than dropping a ball).
-2. Replays every ball with `seq > since` in ascending order from `BallReplayCache` (300-ball RAM ring, zero JSON re-parsing; known 0-ball matches skip DB entirely) or falls back to PostgreSQL (capped at latest 500 on `since=0`).
-3. Acquires the session lock, drains queued events skipping `seq <= lastSentSeq`, and flips atomically to `LIVE`. The frontend also tracks `lastSeqRef` in a ref and merges into a `Map<seq, Ball>` with exponential backoff.
+### Reconnect (Buffer-Replay-Switch)
+1. Client connects to `/ws?matchId=<id>&since=<lastSeq>`.
+2. Server wraps the socket in `ConcurrentWebSocketSessionDecorator` (slow-client protection) and registers it in `BUFFERING` state **before** querying history.
+3. Missed deliveries (`seq > since`) are sent from the in-memory `BallReplayCache` (or PostgreSQL fallback; `knownEmptyMatches` avoids DB hits on 0-ball matches).
+4. Under the session lock, buffered live events with `seq <= lastSentSeq` are deduplicated, remaining events are drained in order, and the session switches atomically to `LIVE`.
+5. On the frontend, reconnecting clients pace missed balls with a catch-up queue and provide a **Skip to Live** button.
 
-### 2. How do you stop the AI from inventing stats?
-- **No mental math:** Java (`ScorecardCalculator` + `MatchService`) pre-computes every run total, overs, run rate, batter SR, bowler economy, extras, fall of wickets, and the last 10 deliveries into a compact `matchFacts` JSON straight from PostgreSQL.
-- **Server-side truth:** `AskMatchService` ignores any client-supplied `matchContext` so numbers cannot be spoofed.
-- **Guardrails:** Out-of-scope questions (weather, pitch report, age, career stats, odds) short-circuit immediately to a fixed refusal; in-scope questions use a strict system prompt (`temperature=0`) forbidding guesses/external knowledge, backed by deterministic fallbacks on LLM timeout/`429`.
+### Keeping AI answers grounded
+- `AskMatchService` always queries PostgreSQL server-side to build a `MatchFactsSnapshot` (any client-supplied `matchContext` is ignored).
+- Rankings (`topScorer`, `bestBowler`) and match result are pre-computed in Java so the model reads exact facts instead of doing math or tie-breaking.
+- Calls run with `temperature = 0.0`, wrap user input inside `<question>` tags against prompt injection, short-circuit obvious out-of-scope topics (weather, salary, career stats, odds, etc.) before calling the LLM, and fall back to deterministic Java templates on errors/timeouts.
 
-### 3. What breaks first at 100,000 fans?
-On the current single Render instance, **outbound WS connection memory/file descriptors and CPU fan-out** break first (followed immediately by the **`DB_POOL_SIZE: 5`** HikariCP pool during simultaneous reconnect storms after a network blip). Next bottlenecks are PostgreSQL writes/reads on the single Supabase primary and LLM rate limits (`429`) during high-volume chat moderation.
-- **Scale path:** Put multiple stateless WS gateway nodes behind a sticky/L7 load balancer connected via **Redis Pub/Sub** (G1 already wired behind `REDIS_ENABLED=true`) or a managed WS/SSE edge fan-out layer; cache public REST reads (`matches`, `stats`, `leaderboard`) at CDN/Redis; use PgBouncer + read replicas for replay queries; jitter client reconnects; and skip/cache LLM moderation on short harmless cheers (`"6!"`, `"gg"`, emojis).
+*(Note: there is not yet a post-generation numeric regex check on the LLM's reply; grounding currently relies on the server-side facts snapshot, pre-computed leaders, `temperature = 0.0`, and strict refusal prompt.)*
 
-## Local Testing & Load Verification
+### At 100,000 fans
+**What breaks first:** A single free-tier Render instance (512 MB RAM, 1 JVM) runs out of memory/file descriptors from concurrent WebSocket sessions, and Supabase's small connection pool (`DB_POOL_SIZE: 5`) saturates on thundering-herd reconnects/scorecard reads.
+
+**How to fix it:**
+1. Run multiple stateless backend instances behind a load balancer with `REDIS_ENABLED=true` so Redis Pub/Sub bridges events across nodes (already implemented in `RedisRealtimeEventBus` / `RedisEventSubscriber`).
+2. Keep `BallReplayCache` (or move replay cache to Redis Streams/Sorted Sets) in front of PostgreSQL so reconnect storms never hit the DB.
+3. Add PgBouncer / read replicas and cache `GET /api/matches` + `/stats` briefly at a CDN/Redis layer.
+4. Decouple chat moderation/LLM work behind a queue and shard matches onto dedicated WebSocket hubs at extreme single-match concurrency.
+
+## Run locally
+Needs Java 21, Node 18+, and PostgreSQL (Redis is optional; leave `REDIS_ENABLED=false` locally).
 
 ```bash
-# Backend unit & contract tests (H2 PostgreSQL-mode)
-cd backend && ./mvnw test
+# Backend: export the required environment variables below first
+cd backend && ./mvnw spring-boot:run
 
-# Frontend typecheck, lint & production build
-cd frontend && npm install && npx tsc --noEmit && npm run lint && npm run build
-
-# 50-client live WebSocket fan-out + 5-client 10s reconnect replay test
-cd load-test && npm ci
-WS_URL=wss://krikbuzz-live-mn7x.onrender.com/ws?matchId=demo node verify-realtime.mjs
+# Frontend
+cd frontend && npm install && npm run dev
 ```
 
-### Live Benchmarks Observed (Render Free Tier)
-- Steady-state 50-client fan-out across `demo`, `ind-vs-pak-ztubtw`, and 3 `Sample World Cup` matches: **`4–79ms` spread** (SLA `<1000ms`), **`0` missing / `0` duplicates / strictly ordered** on 10s reconnect replay.
-- `POST /chat` concurrent 6-message burst: `[201, 201, 201, 201, 201, 429]` with `Retry-After: 10`; obfuscated abuse blocked with `HTTP 422`.
+On Windows PowerShell, use `.\mvnw.cmd spring-boot:run`.
+
+## Environment variables
+| Name | Purpose |
+|---|---|
+| `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` | PostgreSQL connection (JDBC or Supabase `postgresql://` URL, auto-normalized) |
+| `DB_POOL_SIZE` | HikariCP max pool size (default `5`) |
+| `JWT_SECRET` | **Required**, at least 32 characters (app fails closed on startup if missing/weak) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Seeds the admin account on startup when `ADMIN_PASSWORD` is set (`ADMIN_EMAIL` defaults to `admin@krikbuzz.live`) |
+| `CORS_ALLOWED_ORIGINS` | Allowed frontend origins (defaults to localhost + `https://*.vercel.app`) |
+| `SEED_DEMO_MATCH`, `SIMULATOR_ENABLED` | Set `true` to seed and auto-tick `demo` |
+| `SIMULATOR_RATE_MS`, `SIMULATOR_OVERS_PER_INNINGS` | Simulator cadence (`3000`) and overs per innings (`5`) |
+| `REDIS_ENABLED`, `REDIS_URL` | Optional multi-instance Pub/Sub & distributed simulator lock (default `REDIS_ENABLED=false`) |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_MS` | AI provider (`gemini`, `groq`, `openai`), key, optional model override (`gemini-3.5-flash-lite` default for Gemini), timeout (`4000` ms) |
+| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_USE_MOCK` | Frontend API/WS base URLs; set `NEXT_PUBLIC_USE_MOCK=false` for live backend |
+
+## API
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /api/health` | Public | `{ "status": "ok" }` |
+| `POST /api/auth/signup` | Public | `{ email, password, name }` → `201` `{ token, user }` |
+| `POST /api/auth/login` | Public | `{ email, password }` → `200` `{ token, user }` |
+| `GET /api/matches` | Public | List all matches with current scorecard & summaries (batch-loaded) |
+| `GET /api/matches/category/{category}?page=&size=` | Public | Paginated `live`, `upcoming`, or `completed` matches + counts |
+| `GET /api/matches/{id}/balls?since=<seq>` | Public | Deliveries after `seq` (`since=0` bounded to latest 500) |
+| `GET /api/matches/{id}/stats`, `.../scorecard` | Public | Full both-innings stats, overs, `dotBalls`, and categorized highlights |
+| `GET /api/matches/{id}/leaderboard` | Public | Prediction leaderboard computed from `predictions` |
+| `GET /api/matches/{id}/chat` | Public | Latest 50 chat messages (chronological) |
+| `GET /api/leagues`, `GET /api/leagues/{id}` | Public | Active leagues, matches, and standings (`PCT`, `Points`, etc.) |
+| `WS /ws?matchId=<id>&since=<seq>` | Public | Native WebSocket stream (`ball`, `commentary`, `chat`, `leaderboard_update`, `innings_summary`, `match_status`) |
+| `POST /api/matches/{id}/predictions` | User | `{ innings, over, bucket }` (`0-5`, `6-10`, `11+`) |
+| `GET /api/matches/{id}/predictions/me` | User | Current user's predictions for the match |
+| `POST /api/matches/{id}/chat` | User | `{ text }` (max 300 chars, 5/10 s → `429`, moderation → `422`, completed → `409`) |
+| `POST /api/matches/{id}/ask` | User | `{ question }` → `{ answer }` grounded in DB facts |
+| `POST /api/matches/{id}/simulate` | Admin | `{}` auto-simulates, or manual ball payload (+ optional `commentary`) |
+| `GET / POST /api/admin/matches`, `PATCH /api/admin/matches/{id}` | Admin | List/create/update matches (`1–500` overs, status, toss, pause/resume) |
+| `POST /api/admin/matches/{id}/balls` | Admin | Alias for manual ball scoring |
+| `PATCH /api/admin/matches/{id}/balls/{seq}/commentary` | Admin | Override commentary on a delivery and broadcast live |
+| `POST /api/admin/matches/{id}/balls/{seq}/commentary/ai` | Admin | Regenerate AI commentary for a delivery |
+| `POST /api/admin/leagues`, `PATCH /api/admin/leagues/{id}` | Admin | Create leagues and update status (`ACTIVE` / `COMPLETED`) |
+
+## Testing
+```bash
+# Backend unit & contract tests (H2 PostgreSQL mode)
+cd backend && ./mvnw test
+
+# Frontend checks
+cd frontend && npx tsc --noEmit && npm run lint && npm run build
+
+# 50-client realtime & reconnect benchmark
+cd load-test && npm install && WS_URL=wss://krikbuzz-live-mn7x.onrender.com/ws?matchId=demo node verify-realtime.mjs
+```
+
+**Verified results (Dec 27, 2026):**
+- **Backend (`./mvnw test`):** `37/37` passing (Flyway `V1`–`V8`, RBAC, scoring, replay cache, leagues, moderation, Ask AI, G2 summaries, completed-match guards).
+- **Frontend (`tsc` / `eslint` / `next build`):** `0` errors, `0` warnings.
+- **Live 50-client E2E & load test (Render + Supabase):**
+  - `50/50` cold-start WebSocket connections on a 0-ball match.
+  - **`40–109 ms`** fan-out spread across all 19 deliveries (well under the `1,000 ms` target).
+  - **`5/5`** dropped clients replayed missed deliveries in strict order with zero gaps or duplicates.
+  - Verified live Gemini commentary (`50/50`), both 3-highlight G2 innings summaries (`45/45`), Layer 2 harassment moderation (`422`), obfuscated profanity (`422`), rate limit (`429` + `Retry-After`), predictions (`+10`/`+3`, live `leaderboard_update`), completed-match guards (`409`), Ask AI (`topScorer`, `bestBowler`, `whoWon`, out-of-scope refusal), `450`-over match creation (`501` → `400`), and WTC 4-team standings (`Win`/`Loss`/`Draw`).
+
+## Known limitations
+- **Render free-tier cold starts:** Backend sleeps when idle (~2–3 min wake-up on the first request after inactivity).
+- **Single-instance deployment:** Redis Pub/Sub (G1) is implemented and wired, but disabled by default on the single Render free instance (`REDIS_ENABLED=false`).
+- **2-innings match model:** Custom overs up to `500` and `DRAW` results are supported, but true 4-innings Test cricket (declarations, follow-on, cumulative 4-innings result) is not modeled.
+- **Chat & AI latency:** Occasional Gemini free-tier spikes (`4–6.5 s`) sit close to the frontend's `7 s` non-auth REST timeout; moderation fails open on LLM timeout/429 after passing local regex checks.
+- **Foreground notifications:** Wicket alerts use the browser `Notification` API while the tab is open (not background Web Push with VAPID).
+- **Demo chat pruning:** Nightly cleanup prunes old `demo` cycles from `balls`, `predictions`, and `innings_summaries`, but not `chat_messages` yet.
