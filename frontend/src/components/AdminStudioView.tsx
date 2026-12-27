@@ -2213,6 +2213,28 @@ export function AdminStudioView({
                 {lastDemoBall.ball.aiCommentary ? ` · ${lastDemoBall.ball.aiCommentary}` : ""}
               </div>
             )}
+
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                How the demo works
+              </p>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-zinc-300">
+                <li>
+                  <strong className="text-white">Auto-tick every 3s:</strong> The backend scheduler runs while{" "}
+                  <span className="font-mono text-zinc-200">demo</span> is <span className="font-mono text-emerald-300">LIVE</span>,{" "}
+                  <span className="font-mono text-zinc-200">SIMULATED</span>, and unpaused (uses a Redis lock when multi-instance is enabled).
+                </li>
+                <li>
+                  <strong className="text-white">Realistic rules &amp; odds:</strong> Dot 28%, 1 run 30%, 2 runs 12%, 3 runs 2%, 4 runs 12%, 6 runs 6%, Wide 4%, No-ball 2%, Wicket 4% — with strike rotation, bowler rotation, and legal-ball over tracking.
+                </li>
+                <li>
+                  <strong className="text-white">Endless looping, monotonic seq:</strong> After {demoMatch.oversPerInnings ?? 5} overs (or 10 wickets) per innings, it sets a target, switches to Innings 2, then rolls into a new cycle without ever resetting <span className="font-mono text-zinc-200">seq</span> so WebSocket replay stays gap-free.
+                </li>
+                <li>
+                  <strong className="text-white">Same live pipeline &amp; quota guard:</strong> Each ball commits to PostgreSQL first, then fans out over WebSocket (<span className="font-mono text-zinc-200">AFTER_COMMIT</span>), scores predictions, and generates Gemini commentary only when at least one viewer is connected.
+                </li>
+              </ul>
+            </div>
           </div>
         );
       })()}
